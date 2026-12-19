@@ -1,0 +1,43 @@
+# Crown of Machines - telemetria de estado (rascunho, contrato v0.2)
+# NAO testado dentro do jogo. REQUER iniciar o CK3 com -debug_mode.
+#
+# Papel do MOD: marcar no game.log os MOMENTOS e os EVENTOS DE FLUXO que um
+# snapshot de save nao captura sozinho (morte, sucessao, inicio/fim de guerra).
+# Papel do LEITOR (Python, proxima etapa): ler o save + estas linhas de log e
+# gerar ronan.json / guilherme.json no schema v0.2.
+#
+# VERIFICAR no wiki/in-game:
+#  - nomes dos on_action abaixo;
+#  - se debug_log interpola valores com [ ] (provavelmente NAO de forma confiavel);
+#    se nao interpolar, os NUMEROS exatos saem do save, nao daqui.
+
+# Inicio da partida
+on_game_start_after_lobby = {
+	effect = {
+		debug_log = "COM_TELEMETRY|match_start"
+	}
+}
+
+# Pulso anual: marcador de tempo.
+# O leitor usa a SERIE de renown_total (do save) pra calcular:
+#   renown_earned = soma dos DELTAS POSITIVOS  (conta ate o que foi gasto)
+#   renown_spent  = soma dos DELTAS NEGATIVOS
+on_yearly_playable_pulse = {
+	effect = {
+		debug_log = "COM_TELEMETRY|yearly_pulse"
+	}
+}
+
+# Morte de personagem. ATENCAO: dispara pra TODA morte do mundo; o leitor
+# filtra pela dinastia dos jogadores. Distinguir (trabalho do leitor):
+#   alive=false + titulo segue na mesma dinastia controlada  -> SUCESSAO (jogo segue)
+#   jogador perde o controle (sem herdeiro valido)           -> game_over=true
+on_death = {
+	effect = {
+		debug_log = "COM_TELEMETRY|death"
+	}
+}
+
+# Guerra (VERIFICAR nomes exatos dos on_action no CK3):
+# on_war_started -> debug_log = "COM_TELEMETRY|war_started"
+# on_war_won_attacker / on_war_won_defender / on_white_peace -> fim de guerra
