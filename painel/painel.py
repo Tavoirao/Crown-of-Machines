@@ -21,6 +21,7 @@ LIVE = os.environ.get('CROWN_LIVE') == '1'
 KEYS = {role: secrets.token_urlsafe(20) for role in ('juiz', 'publico')}
 NETWORK = os.environ.get('CROWN_NETWORK') == '1'
 AGENTS = {name: secrets.token_urlsafe(20) for name in PLAYERS}
+CHAT = {name: secrets.token_urlsafe(20) for name in PLAYERS}
 PUBLIC = {'player','game_date','counties','renown_earned','primary_title','at_war'}
 NUMBERS = {'gold','prestige','piety','renown_total','renown_earned','renown_spent','counties','active_schemes'}
 FLAGS = {'alive','has_heir','game_over','at_war'}
@@ -191,6 +192,8 @@ class View(BaseHTTPRequestHandler):
         token=self.headers.get('X-Viewer','').encode()
         if self.path in ('/comando','/nota'):
             keys={'juiz':KEYS['juiz']}
+        elif self.path=='/conversa':
+            keys=CHAT
         elif self.path=='/agente':
             keys=AGENTS
         else:
@@ -204,7 +207,20 @@ class View(BaseHTTPRequestHandler):
                 raise ValueError
             self.connection.settimeout(5)
             data=json.loads(self.rfile.read(size))
-            if self.path=='/nota':
+            if self.path=='/conversa':
+                if not board.log or not isinstance(data,dict) or set(data)!={'text'}:
+                    raise ValueError
+                text=data['text']
+                if not isinstance(text,str) or not 1<=len(text.strip())<=4000:
+                    raise ValueError
+                if any(key in text for key in [*KEYS.values(),*AGENTS.values(),*CHAT.values()]):
+                    raise ValueError
+                text.encode('utf-8')
+                with board.lock:
+                    board.log.add(board.round.number,board.observed_date,role,
+                                  'conversa',{'text':text,'canal':'manual'})
+                    result={'ok':True}
+            elif self.path=='/nota':
                 if not board.log:
                     raise ValueError
                 with board.lock:
@@ -226,6 +242,18 @@ class View(BaseHTTPRequestHandler):
         if self.path=='/':
             body=(ROOT/'index.html').read_bytes()
             mime='text/html'
+        elif self.path.startswith('/conversa?apos='):
+            token=self.headers.get('X-Viewer','').encode()
+            readers={**CHAT,'juiz':KEYS['juiz']}
+            role=next((k for k,v in readers.items() if secrets.compare_digest(token,v.encode())),None)
+            if not board.log or not role:
+                return self.send_error(403)
+            position=self.path.split('=',1)[1]
+            if not position.isascii() or not position.isdecimal() or len(position)>9:
+                return self.send_error(400)
+            body=json.dumps(dict(role=role,mode=board.log.mode,
+                                 messages=board.log.chat(int(position)))).encode()
+            mime='application/json'
         elif self.path in ('/pesquisa.csv','/privado.json'):
             if not board.log or not secrets.compare_digest(
                     self.headers.get('X-Viewer','').encode(),KEYS['juiz'].encode()):
@@ -287,6 +315,8 @@ if __name__=='__main__':
         print('Rede privada nao encontrada. Somente neste PC.')
     for role,key in KEYS.items():
         print(role.upper(), 'http://'+ip+':8765/#'+key)
+    for name,key in CHAT.items():
+        print('SALA',name.upper(),'http://'+ip+':8765/#sala/'+key)
     print('Nao compartilhe o link do juiz. Ctrl+C para sair.')
     try:
         server.serve_forever()

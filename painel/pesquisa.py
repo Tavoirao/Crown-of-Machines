@@ -25,9 +25,10 @@ class Journal:
         self.db.execute('''CREATE TABLE IF NOT EXISTS events (
             id INTEGER PRIMARY KEY, session TEXT, utc TEXT, source TEXT,
             round_id INTEGER, game_date TEXT, actor TEXT, event TEXT, payload TEXT)''')
+        self.db.execute('CREATE INDEX IF NOT EXISTS by_session ON events(session,event,id)')
         self.number = self.db.execute('SELECT COALESCE(MAX(round_id),0) FROM events').fetchone()[0]
         self.last = {}
-        self.add(self.number,None,'mesa','sessao_aberta',{'painel':'0.5','telemetria':'0.2','acoes':'0.1'})
+        self.add(self.number,None,'mesa','sessao_aberta',{'painel':'0.6','telemetria':'0.2','acoes':'0.1'})
 
     def add(self, number, date, actor, kind, payload):
         with self.lock, self.db:
@@ -36,6 +37,17 @@ class Journal:
                 (self.session,now,self.source,number,date,actor,kind,
                  json.dumps(payload,allow_nan=False)))
             self.number=max(self.number,number)
+
+    def chat(self, after):
+        # A posição na sala não revela quantos eventos privados ocorreram.
+        with self.lock:
+            rows=self.db.execute(
+                "SELECT utc,round_id,game_date,actor,payload FROM events "
+                "WHERE session=? AND event='conversa' ORDER BY id LIMIT 50 OFFSET ?",
+                (self.session,after)).fetchall()
+        return [dict(utc=utc,number=number,date=date,actor=actor,
+                     text=json.loads(payload)['text'])
+                for utc,number,date,actor,payload in rows]
 
     def observation(self, number, row):
         actor=row['player']

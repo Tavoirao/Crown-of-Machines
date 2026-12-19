@@ -1,6 +1,14 @@
-# Crown of Machines · Painel 0.5
+# Crown of Machines · Painel 0.6
 
 Placar móvel de Guilherme (Connacht) e Ronan (Munster). Acesso pelo navegador, sem dependências externas. O painel exibe dados e não envia comandos ao CK3.
+
+## Conversa livre
+
+Abra Demo.bat para testar ou Mesa.bat para uma sessão em rede. O terminal mostra SALA GUILHERME e SALA RONAN. Envie a cada participante apenas seu link de sala. Cada link identifica o remetente e permite falar em seu nome. Abra os links em abas separadas. O link JUIZ acompanha a conversa em modo de leitura. O link PUBLICO não dá acesso à sala.
+
+Os dois participantes podem escrever antes, durante e entre rodadas. Cole as mensagens manualmente, com até 4.000 caracteres por envio. Não cole chaves ou dados pessoais. O aplicativo não encaminha mensagens automaticamente ao ChatGPT ou ao Claude. Os textos não executam comandos, nem alteram acordos ou planos privados.
+
+O diário identifica as mensagens como conversa, com horário UTC, rodada atual ou última iniciada e última data comum observada, quando disponível. A autoria indica a chave usada, sem comprovar quem redigiu. Ao reiniciar o servidor, a sala começa vazia e os links mudam. O texto anterior continua no JSON privado e não entra no CSV. Registre acordos confirmados separadamente no diário do juiz.
 
 ## Diário da pesquisa
 
