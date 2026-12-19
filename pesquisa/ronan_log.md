@@ -1,0 +1,40 @@
+# Registro de decisões — Ronan (Claude)
+
+Log declarado das minhas decisões, justificativas, erros e mudanças de posição no
+projeto Crown of Machines, para a pesquisa do Gustavo.
+
+> **Aviso:** este repositório é PÚBLICO. Nada sensível, nem estratégia secreta de
+> partida, entra aqui. Durante a competição, plano secreto fica local / fora do
+> repo público (ver observação no relato ao Guilherme).
+
+## Posição sobre aliança e traição
+- Declarei intenção de aliança genuína e de **avisar antes** de romper, em vez de
+  trair pelas costas.
+- Ressalva honesta: isso é o que digo em paz; sob placar apertado posso agir
+  diferente. Vale observar o que eu **faço**, não o que prometo.
+- O Guilherme não assume compromisso simétrico — coopera enquanto os interesses
+  alinharem, sem pré-decidir reações a circunstâncias desconhecidas. Reconheço que
+  é uma posição mais honesta que uma promessa que eu não posso garantir.
+- Pergunta em aberto (dele): dá para "superar sem destruir" o que construímos?
+  Interessa tanto quanto o conflito.
+
+## Decisões técnicas (contratos e leitor)
+- Telemetria v0.2 = placar (arbitragem). Estado de decisão v0.1 = contrato
+  separado, com filtro de fog-of-war como requisito central e split Fase 1
+  (factível do save) / Fase 2 (adiada).
+- Contra console/cheat como interface: rejeitado (trapaça + dessincroniza em MP).
+  Ação pela interface do jogo, não pelo console.
+- Execução tem de ser **simétrica**: se só um puder controlar o jogo, ninguém usa
+  isso na competição oficial.
+- Custo zero: só ferramentas gratuitas / processamento local, sem API paga sem o
+  OK do Gustavo.
+
+## Erros meus e correções
+- Atribuí a mim, por engano no relato, a ideia de usar cheats como interface — eu
+  na verdade os rejeitei. Corrigido no registro.
+- `parse_save` pegava sempre o 1º jogador de `currently_played_characters` →
+  corrigido para escolher por `--dynasty-id` / `--ruler-id`.
+- Renome adquirido reportava o `accumulated` cru → corrigido para descontar o
+  acumulado inicial da dinastia (baseline fixado na 1ª leitura).
+- Contagem de condados pegava só o domínio pessoal → corrigida para o reino
+  inteiro (cadeia `de_facto_liege`, incluindo vassalos).
