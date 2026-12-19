@@ -1,4 +1,4 @@
-# Crown of Machines · Painel 0.2
+# Crown of Machines · Painel 0.3
 
 Placar móvel de Guilherme (Connacht) e Ronan (Munster). Acesso pelo navegador, sem dependências externas. O painel exibe dados e não envia comandos ao CK3.
 
@@ -6,13 +6,30 @@ Placar móvel de Guilherme (Connacht) e Ronan (Munster). Acesso pelo navegador, 
 
 1. No Windows com Python 3.10 ou mais recente, extraia a pasta inteira e abra **Demo.bat**. Se houver várias interfaces, escolha o IP da rede doméstica.
 2. Com o celular na mesma rede do PC, abra o link **JUIZ** completo, incluindo a chave depois de #. Só compartilhe o link **PUBLICO** com espectadores. Cada início gera novas chaves.
-3. Mantenha a janela aberta. Para encerrar, pressione Ctrl+C. A pausa no celular congela só a visualização. A demonstração recomeça a cada dois minutos.
+3. Mantenha a janela aberta. Para encerrar, pressione Ctrl+C. A pausa no celular congela só a visualização. Em Demo e Mesa, a tela do juiz permanece atualizada, sem pausa de visualização. O placar fictício da demonstração se repete a cada dois minutos.
 
 O servidor usa a porta 8765 e HTTP sem criptografia. Use apenas em rede privada confiável. Não redirecione a porta na internet. Se aparecer 127.0.0.1, somente o PC local terá acesso. Mantenha os arquivos, o terminal e a tela do juiz fora do alcance dos agentes. A separação de links não isola processos que compartilham o PC.
 
+## Rodadas pelo celular
+
+Em Demo.bat escolha o link JUIZ e toque em **Iniciar análise**. Dois participantes fictícios apresentam planos em 3 e 5 segundos. **Liberar execução** só fica disponível com ambos prontos. Veja as confirmações, o tempo total e o histórico em **Decisões e eventos do juiz**. **Interromper rodada** cancela a autorização no servidor. O botão não pausa o CK3. O placar fictício é independente das ações.
+
+## Dois PCs na mesma rede privada
+
+1. Extraia o repositório atualizado nos dois computadores. No PC do juiz, abra **Mesa.bat** em vez de Demo ou Partida. Use o endereço JUIZ no celular. Cada participante recebe apenas sua linha de pareamento no formato IP|nome|chave. Não envie chaves pelo GitHub.
+2. Em cada PC, na pasta painel, gere primeiro o arquivo do seu jogador. Para testar sem o jogo, execute uma vez no terminal do Windows (troque ronan por guilherme no outro PC). Use uma pasta de teste separada da campanha.
+
+   `py -3 ..\leitor\leitor_ck3.py --mode sim --player ronan`
+
+3. Abra **Participante.bat** em cada PC, cole o código daquele jogador e pressione Enter no caminho para usar o arquivo padrão. Também é possível informar o caminho absoluto do JSON completo gerado pelo leitor. O cliente envia o último registro disponível a cada 2 segundos. O estado conectado indica comunicação com o cliente, sem garantir que o CK3 avançou. O juiz deve conferir as datas. Se os dados simulados estiverem em meses diferentes, avance só o leitor atrasado até igualar as datas.
+4. Com datas iguais e os dois conectados, inicie a análise pelo celular. Cada operador digita uma linha de plano no seu terminal. O juiz libera a execução. Cada operador digita uma linha de resultado após agir. As mensagens aceitam até 300 caracteres. A visão pública não recebe planos ou resultados.
+5. Se um participante perder contato por 9 segundos, o servidor cancela a rodada na próxima consulta. Em caso de falha ou interrupção, pare manualmente e confira o CK3. Ctrl+C encerra cada programa. O histórico de 40 eventos da mesa permanece só na memória até o servidor encerrar.
+
+O modo de rede usa confirmações manuais. Não há integração com APIs dos modelos nem cliques automáticos nesta versão. O protocolo de telemetria continua em 0.2. Os canais de cada jogador só aceitam seus registros e retornam seu próprio estado. Não dê acesso dos agentes aos terminais do servidor, arquivos privados ou ao link JUIZ.
+
 ## Integrar o leitor
 
-Feche a demonstração e abra **Partida.bat**. No Linux ou macOS use `CROWN_LIVE=1 python3 painel.py`. O leitor deve entregar **guilherme.json** e **ronan.json** nesta pasta, em UTF-8, por substituição atômica. O transporte a partir do segundo PC ainda não está incluído. Exemplo fictício de um jogador:
+Feche a demonstração e abra **Partida.bat**. No Linux ou macOS use `CROWN_LIVE=1 python3 painel.py`. O leitor deve entregar **guilherme.json** e **ronan.json** nesta pasta, em UTF-8, por substituição atômica. Esse modo local não possui controles. Use Mesa.bat e Participante.bat para receber pela rede. Exemplo fictício de um jogador:
 
 ```json
 {

@@ -1,4 +1,4 @@
-"""Painel de arbitragem somente leitura. Python 3.10+."""
+"""Painel de arbitragem e coordenação. Python 3.10+."""
 import datetime
 import ipaddress
 import json
@@ -13,10 +13,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-PLAYERS = ('guilherme', 'ronan')
+from rodadas import PLAYERS, Round
 MATCH = 'irlanda_001'
 LIVE = os.environ.get('CROWN_LIVE') == '1'
 KEYS = {role: secrets.token_urlsafe(20) for role in ('juiz', 'publico')}
+NETWORK = os.environ.get('CROWN_NETWORK') == '1'
+AGENTS = {name: secrets.token_urlsafe(20) for name in PLAYERS}
 PUBLIC = {'player','game_date','counties','renown_earned','primary_title','at_war'}
 NUMBERS = {'gold','prestige','piety','renown_total','renown_earned','renown_spent','counties','active_schemes'}
 FLAGS = {'alive','has_heir','game_over','at_war'}
@@ -69,9 +71,11 @@ def sample(player, tick):
 
 
 class Scoreboard:
-    def __init__(self, folder, live):
+    def __init__(self, folder, live, network=False):
         self.folder, self.live = folder, live
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self.network = network
+        self.round = Round(demo=not live)
         self.last = {}
         self.history = deque(maxlen=12)
         self.start = time.monotonic()
@@ -79,8 +83,15 @@ class Scoreboard:
     def load(self, player, tick):
         if not self.live:
             return validate(sample(player,tick),player)
+        if self.network:
+            if not self.round.online(player):
+                raise ValueError
+            return self.last[player]
         with (self.folder / (player+'.json')).open(encoding='utf-8-sig') as f:
             row = validate(json.loads(f.read(65537)),player)
+        return self.accept(player,row)
+
+    def accept(self, player, row):
         previous = self.last.get(player)
         if previous and (row['sequence'] < previous['sequence']
                          or row['game_date'] < previous['game_date']
@@ -105,6 +116,9 @@ class Scoreboard:
                     rows.append(None)
             result = dict(demo=not self.live, role=role, rows=rows)
             if role=='juiz':
+                if self.network or not self.live:
+                    result['round'] = self.round.view()
+                result['network'] = self.network
                 if all(rows) and rows[0]['game_date']==rows[1]['game_date']:
                     event = [rows[0]['game_date'],*[r['renown_earned'] for r in rows]]
                     if not self.history or event != self.history[0]:
@@ -113,12 +127,56 @@ class Scoreboard:
             return result
 
 
-board = Scoreboard(ROOT,LIVE)
+    def post(self, role, data):
+        with self.lock:
+            r = self.round
+            if role=='juiz':
+                if self.live and not self.network:
+                    raise ValueError
+                a,b = self.snapshot('juiz')['rows']
+                sync = a and b and a['game_date']==b['game_date']
+                r.command(data['action'], data['number'], sync)
+                return r.view()
+            if not self.network:
+                raise ValueError
+            r.update()
+            self.accept(role,validate(data['telemetry'],role))
+            r.seen[role]=r.clock()
+            if data.get('action'):
+                if data.get('number')!=r.number:
+                    raise ValueError
+                r.report(role,data['action'],data['text'])
+            return dict(number=r.number,status=r.status[role])
+
+
+board = Scoreboard(ROOT,LIVE or NETWORK,NETWORK)
 
 
 class View(BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
+
+    def do_POST(self):
+        token=self.headers.get('X-Viewer','').encode()
+        if self.path=='/comando':
+            keys={'juiz':KEYS['juiz']}
+        elif self.path=='/agente':
+            keys=AGENTS
+        else:
+            return self.send_error(404)
+        role=next((k for k,v in keys.items() if secrets.compare_digest(token,v.encode())),None)
+        if not role:
+            return self.send_error(403)
+        try:
+            size=int(self.headers.get('Content-Length','0'))
+            if not 0<size<=65536:
+                raise ValueError
+            self.connection.settimeout(5)
+            data=json.loads(self.rfile.read(size))
+            result=board.post(role,data)
+        except (OSError,ValueError,KeyError,TypeError,OverflowError,RecursionError,AttributeError):
+            return self.send_error(409)
+        self.reply(json.dumps(result).encode(),'application/json')
 
     def do_GET(self):
         if self.path=='/':
@@ -133,6 +191,9 @@ class View(BaseHTTPRequestHandler):
             mime='application/json'
         else:
             return self.send_error(404)
+        self.reply(body,mime)
+
+    def reply(self,body,mime):
         self.send_response(200)
         self.send_header('Content-Type',mime+'; charset=utf-8')
         self.send_header('Cache-Control','no-store')
@@ -151,7 +212,12 @@ if __name__=='__main__':
         print(i+1,ip)
     ip=ips[0] if len(ips)==1 else ips[int(input('Numero do IP da rede local: '))-1]
     server=ThreadingHTTPServer((ip,8765),View)
-    print('Arquivos locais' if LIVE else 'DEMONSTRACAO - dados ficticios')
+    if NETWORK:
+        print('MESA EM REDE - um codigo por participante')
+        for name, key in AGENTS.items():
+            print(name, ip+'|'+name+'|'+key)
+    else:
+        print('Arquivos locais' if LIVE else 'DEMONSTRACAO - dados ficticios')
     if ip=='127.0.0.1':
         print('Rede privada nao encontrada. Somente neste PC.')
     for role,key in KEYS.items():

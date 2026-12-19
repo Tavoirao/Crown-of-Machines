@@ -6,9 +6,27 @@
 .line{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:4px;padding:9px 0;text-align:center;align-items:center;border-bottom:1px solid #ffffff12;font-size:13px}
 .line span{overflow-wrap:anywhere}.line span:nth-child(2){color:#b6c5cb}
 #mode{font-size:10px}header{flex-wrap:wrap}summary{cursor:pointer;color:#e0bd81}aside p{overflow-wrap:anywhere}
+#mesa{border:1px solid #ffffff24;border-radius:14px;background:#101b24;padding:14px}
+#mesa small{letter-spacing:.6px}#clock{font:24px Georgia;font-variant-numeric:tabular-nums}
+#mesa button{min-height:44px;margin-top:6px;cursor:pointer}
+#mesa button:disabled{opacity:.4;cursor:default}
+#stop{background:#4c232b;color:#ffd5d2;border:1px solid #a5525c}
+#status{font-size:13px;margin:10px 0;text-align:center}
+#status div{background:#ffffff0a;border-radius:9px;padding:9px 0}
+#status b{display:block;color:#b6e1ce;margin-top:4px}
+#events p{overflow-wrap:anywhere;border-top:1px solid #ffffff12;padding:8px 0}
+#mesa details{margin-top:12px}#message{color:#f8be96}
+#mesa p{font-size:12px}button{touch-action:manipulation}
 </style>
 <main><header>♛ Crown of Machines <span id="mode">Conectando</span></header>
-<article><small>Irlanda · 1066 — 1120</small><h1 id="date">Disputa dinástica</h1><progress id="bar" max="1" value="0"></progress></article>
+<div id="mesa" hidden>
+<div class="row"><small id="phase"></small><span id="clock"></span></div>
+<section id="status"></section>
+<section><button id="start">Iniciar análise</button><button id="go">Liberar execução</button></section>
+<button id="stop">Interromper rodada</button>
+<p id="help"></p><p id="message" role="alert"></p>
+<details><summary>Decisões e eventos do juiz</summary><div id="events"></div></details>
+</div><article><small>Irlanda · 1066 — 1120</small><h1 id="date">Disputa dinástica</h1><progress id="bar" max="1" value="0"></progress></article>
 <section id="cards"></section><div id="verdict"></div><p id="info"></p><div id="details"></div><button id="freeze" hidden>Pausar visualização</button>
 <footer><span id="link"></span><span id="stamp"></span></footer></main>
 <script>
@@ -58,10 +76,53 @@ function line(parent,items){
   items.forEach(x=>tag(div,'span',x))
 }
 
-function render({demo,role,rows,history}){
+let version=0, sending=false
+function controls(round,sync,demo){
+  el('mesa').hidden=!round
+  if(!round) return
+  version=round.number
+  el('phase').textContent='Rodada '+version+' · '+round.phase
+  el('clock').textContent=[Math.floor(round.elapsed/60),round.elapsed%60]
+    .map(x=>String(x).padStart(2,'0')).join(':')
+  const status=el('status')
+  status.replaceChildren()
+  names.forEach((n,i)=>tag(tag(status,'div',n),'b',round.online[i]?round.states[i]:'Desconectado'))
+  const blocked=!sync || !round.online.every(Boolean)
+  el('start').disabled=sending || round.active || blocked
+  el('go').disabled=sending || round.phase!=='Prontos' || blocked
+  el('stop').disabled=sending || !round.active
+  el('help').textContent=demo?'Agentes simulados. Os botões afetam apenas a demonstração.':
+    (blocked?'Aguardando dois PCs conectados na mesma data. ':'')+
+    'Coordenação manual. Interromper cancela a rodada no painel. Pause o CK3 separadamente.'
+  el('events').replaceChildren()
+  if(!round.events.length) tag(el('events'),'p','Nenhuma decisão registrada.')
+  round.events.forEach(([id,who,note])=>tag(el('events'),'p',
+    '#'+id+' · '+who[0].toUpperCase()+who.slice(1)+' — '+note))
+}
+
+async function command(action){
+  if(sending) return
+  sending=true
+  el('message').textContent='Enviando…'
+  const ctrl=new AbortController()
+  const timer=setTimeout(()=>ctrl.abort(),4500)
+  try{
+    const res=await fetch('/comando',{method:'POST',signal:ctrl.signal,
+      headers:{'X-Viewer':key,'Content-Type':'application/json'},
+      body:JSON.stringify({action,number:version})})
+    el('message').textContent=res.ok?'':'A mesa mudou. Confira a rodada e tente novamente.'
+  }catch{el('message').textContent='Sem confirmação do servidor. Confira os dois PCs.'}
+  finally{clearTimeout(timer);sending=false;refresh()}
+}
+el('start').onclick=()=>command('iniciar')
+el('go').onclick=()=>command('liberar')
+el('stop').onclick=()=>command('parar')
+
+function render({demo,role,rows,history,round,network}){
   const [a,b]=rows
   const sync=a?.game_date && a.game_date===b?.game_date
-  el('mode').textContent=(demo?'Simulação':'Arquivos')+' · '+(role==='juiz'?'Juiz':'Público')
+  controls(round,sync,demo)
+  el('mode').textContent=(demo?'Simulação':network?'Rede':'Arquivos')+' · '+(role==='juiz'?'Juiz':'Público')
   el('cards').replaceChildren()
   rows.forEach(card)
   el('date').textContent=sync ? new Date(a.game_date+'T12:00:00').toLocaleDateString('pt-BR',
@@ -90,7 +151,7 @@ function render({demo,role,rows,history}){
     line(log,['Guilherme','Data','Ronan'])
     history.forEach(([d,x,y])=>line(log,[num(x),date(d),num(y)]))
   }
-  el('freeze').hidden=false
+  el('freeze').hidden=Boolean(round)
   el('link').textContent='● Painel conectado'
   el('stamp').textContent='Consulta '+new Date().toLocaleTimeString('pt-BR')
 }
@@ -108,6 +169,8 @@ async function refresh(){
   }catch{
     el('cards').replaceChildren()
     el('details').replaceChildren()
+    el('start').disabled=el('go').disabled=true
+    el('message').textContent='Conexão perdida. Verifique a mesa antes de continuar.'
     el('date').textContent='Sem conexão'
     el('bar').value=0
     el('link').textContent='Desconectado'
