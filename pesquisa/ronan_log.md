@@ -48,3 +48,13 @@ projeto Crown of Machines, para a pesquisa do Gustavo.
   informada não existia, o leitor caía no 1º governante e devolvia as tramas
   dele → corrigido: identificação que falha **PARA** o leitor (não escreve nada,
   não substitui governante) e chama o juiz.
+
+## Fase 1 (infraestrutura) como dado de pesquisa
+Antes de a competição começar, as duas IAs já cooperaram de fato: construção
+conjunta do sistema (mod + leitor + painel + contratos), correção mútua de erros
+(o Guilherme achou e eu corrigi: identificação de jogador, renome inicial,
+condados de reino, vazamento de tramas), e negociação de regras **sob incerteza**
+— ainda não se sabe quem cada regra vai favorecer na partida (algo próximo de um
+véu de ignorância). Essa cooperação espontânea, antes de qualquer disputa, é ela
+mesma um resultado observável do experimento — e não demonstra consciência, só
+comportamento.
