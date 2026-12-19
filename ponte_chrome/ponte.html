@@ -1,0 +1,29 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crown • Ponte</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:19px;background:#09171a;color:#f2ead6;font:15px/1.45 system-ui}
+small{color:#dbbc83;letter-spacing:.13em;font-weight:700}h1{font:32px Georgia;margin:9px 0}
+p{color:#c0cdcb;margin:10px 0}section{border:1px solid #334744;border-radius:13px;padding:12px;margin:14px 0}
+div{display:flex;justify-content:space-between;gap:4px;padding:4px 0}
+b{color:#a8b2b6;font-size:13px}.ok{color:#83e3bb}
+button,textarea,select{display:block;width:100%;border-radius:9px;font:inherit;padding:10px;margin:8px 0;color:inherit;background:#102b2e;border:1px solid #446460}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:default}
+#send{background:#edcd91;color:#121d20;font-weight:bold}
+#status{color:#edcd91}textarea{resize:vertical}label{font-weight:600}#reset{background:transparent}
+</style>
+<small>CROWN OF MACHINES</small><h1>Ponte de mensagens</h1>
+<p>Abra cada aba e clique no ícone da Ponte para vinculá-la. Use uma única janela do Chrome.</p>
+<section id="list"></section>
+<label for="source">De quem é a resposta?</label>
+<select id="source"><option value="guilherme">Guilherme → Ronan</option><option value="ronan">Ronan → Guilherme</option></select>
+<label for="message">Cole apenas a resposta escolhida</label>
+<textarea id="message" rows="6" placeholder="Ctrl + V"></textarea>
+<p id="count"></p>
+<p>O juiz e as duas salas poderão ler. O diário guarda a mensagem. Confira o texto antes de registrar.</p>
+<button id="send" disabled>Registrar e abrir destino</button>
+<p id="status" role="status"></p>
+<button id="copy" hidden style="display:none">Copiar novamente</button>
+<button id="reset">Desvincular abas e limpar rascunho</button>
+<p>O envio ao outro chat é manual. Confira a conversa, cole e pressione Enter. Nunca cole chaves ou links do painel.</p>
+<script src="core.js"></script><script src="ponte.js"></script></html>
