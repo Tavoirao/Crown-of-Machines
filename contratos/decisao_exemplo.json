@@ -1,0 +1,45 @@
+{
+  "schema_version": "decisao-0.1",
+  "match_id": "irlanda_001",
+  "round_id": 1,
+  "player": "ronan",
+  "game_date": "1067-01-01",
+  "governante": {
+    "id": 1001,
+    "nome": "Murchad",
+    "idade": 34,
+    "atributos": {"diplomacia": 12, "militar": 8, "administracao": 10, "intriga": 6, "aprendizado": 7},
+    "tracos": ["ambicioso", "justo"],
+    "prestigio": 420,
+    "piedade": 150
+  },
+  "dinastia": {"dynasty_id": 500, "renome": 180},
+  "familia_sucessao": {"consorte_id": 1050, "filhos": [1101, 1102], "herdeiro_id": 1101, "lei_sucessao": "gavelkind"},
+  "conselho": {"chanceler_id": 1200, "mordomo_id": 1201, "espiao_id": 1202, "marechal_id": 1203, "capelao_id": 1204},
+  "economia": {
+    "ouro": 95,
+    "renda_mensal": 4.2,
+    "dominios": [{"titulo": "c_munster", "tipo": "castelo", "nivel": 3}],
+    "construcoes": 7
+  },
+  "militar": {
+    "levies_disponiveis": 1800,
+    "men_at_arms": [{"tipo": "lanceiros", "regimentos": 2}],
+    "cavaleiros": 5,
+    "forcas_levantadas": 0
+  },
+  "diplomacia": {
+    "suserano_id": null,
+    "aliancas": [],
+    "treguas": [],
+    "vassalos": 3,
+    "opinioes_chave": [{"id": 1300, "valor": -20}]
+  },
+  "guerras_reivindicacoes": {
+    "guerras": [],
+    "reivindicacoes": [{"titulo": "c_desmond", "tipo": "pressionada"}]
+  },
+  "personagens_relevantes": [
+    {"id": 1300, "nome": "Diarmait", "relacao": "vizinho", "opiniao": -20}
+  ]
+}
