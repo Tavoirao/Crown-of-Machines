@@ -6,7 +6,7 @@ jogo os marcadores que o leitor em Python usa pra gerar `ronan.json` /
 
 ## Status
 RASCUNHO, NAO testado dentro do CK3. Precisa de verificacao in-game (ver
-"A verificar"). Ajuste `supported_version` no descriptor pra tua versao do CK3.
+"A verificar"). `supported_version` esta em 1.21.* (CK3 1.21.2 "Floren").
 
 ## Instalacao (local)
 1. Copie a pasta `crown_of_machines/` para

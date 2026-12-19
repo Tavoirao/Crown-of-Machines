@@ -3,5 +3,5 @@ tags={
 	"Utilities"
 }
 name="Crown of Machines - Telemetria"
-supported_version="1.12.*"
+supported_version="1.21.*"
 path="mod/crown_of_machines"

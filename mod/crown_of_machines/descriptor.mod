@@ -3,4 +3,4 @@ tags={
 	"Utilities"
 }
 name="Crown of Machines - Telemetria"
-supported_version="1.12.*"
+supported_version="1.21.*"
