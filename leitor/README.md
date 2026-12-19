@@ -28,12 +28,15 @@ python3 leitor_ck3.py --player ronan --mode save \
 - `--save-dir` pasta de saves (modo save)
 - `--log` caminho do `game.log` (eventos de morte/guerra)
 - `--out` json de saída (default `<player>.json`)
-- `--state` estado persistente (default `.<player>_state.json`)
+- `--state` estado persistente (default `state/<match_id>/<mode>/<player>.json`)
 - `--loop N` segundos entre leituras
 
 ## O que já funciona × o que falta
-- **sim**: completo — estado evolutivo, renome ganho/gasto por deltas,
-  `sequence`, split público/privado, UTF-8.
+- **sim**: completo — estado evolutivo **por jogador** (Ronan em Munster,
+  Guilherme em Connacht), renome ganho/gasto por deltas, `sequence`, split
+  público/privado, UTF-8. O estado é separado por **partida/modo/jogador**
+  (`state/<match>/<modo>/<player>.json`), então uma campanha de teste (sim)
+  nunca contamina os acumulados da partida oficial (save).
 - **save**: plumbing pronto (acha o save mais recente, abre zip/gamestate) e
   extrai a **data** com confiança. O resto (renome da dinastia, ouro/prestígio/
   piedade, condados, herdeiro, guerra, tramas) sai **null** até mapear os campos

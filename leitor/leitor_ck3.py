@@ -93,14 +93,22 @@ def update_renown(state, renown_total):
 
 
 # ---------------- modo SIM (funciona sem o jogo) ----------------
-def produce_sim(state):
+# identidade inicial por jogador (sim): Ronan em Munster, Guilherme em Connacht
+SIM_SEED = {
+    "ronan":     {"ruler_id": 1001, "ruler_name": "Murchad", "dynasty_id": 500, "primary_title": "d_munster"},
+    "guilherme": {"ruler_id": 2001, "ruler_name": "Aed",     "dynasty_id": 600, "primary_title": "d_connacht"},
+}
+
+
+def produce_sim(state, player):
     import random
+    ident = SIM_SEED.get(player, {"ruler_id": 9001, "ruler_name": player,
+                                  "dynasty_id": 900, "primary_title": "d_unknown"})
     s = state.setdefault("sim", {
         "year": 1066, "month": 9, "day": 15, "renown_total": 0,
         "gold": 100, "prestige": 0, "piety": 0, "counties": 4,
-        "at_war": False, "active_schemes": 0, "ruler_id": 1001,
-        "ruler_name": "Murchad", "dynasty_id": 500,
-        "primary_title": "d_munster", "alive": True, "has_heir": True,
+        "at_war": False, "active_schemes": 0, "alive": True, "has_heir": True,
+        **ident,
     })
     s["month"] += 1
     if s["month"] > 12:
@@ -203,7 +211,7 @@ def build_record(args, state):
     rec = base_record(args.player, args.match_id)
     note = None
     if args.mode == "sim":
-        data = produce_sim(state)
+        data = produce_sim(state, args.player)
     else:
         save_path = find_latest_save(args.save_dir) if args.save_dir else None
         if save_path:
@@ -220,7 +228,11 @@ def build_record(args, state):
 def tick(args):
     out = args.out or f"{args.player}.json"
     pub_out = re.sub(r"\.json$", "", out) + ".public.json"
-    state_path = args.state or f".{args.player}_state.json"
+    # estado separado por partida/modo/jogador, pra uma campanha sim nao
+    # contaminar os acumulados da partida oficial (save)
+    state_path = args.state or os.path.join("state", args.match_id, args.mode,
+                                             f"{args.player}.json")
+    os.makedirs(os.path.dirname(state_path) or ".", exist_ok=True)
     state = load_state(state_path)
     rec, note = build_record(args, state)
     if args.log:
