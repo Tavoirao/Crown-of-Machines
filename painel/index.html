@@ -1,0 +1,126 @@
+<!doctype html><html lang="pt-BR"><meta charset=utf-8><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crown of Machines • Irlanda</title>
+<style>
+*{box-sizing:border-box}body{background:radial-gradient(ellipse at top,#263138,#0b1118 75%);color:#f6eedc;min-height:100vh;margin:0;font:15px system-ui}main{max-width:560px;margin:auto;padding:22px 16px}header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:6px}header,footer,small{font:600 11px system-ui;letter-spacing:1px;text-transform:uppercase;color:#d7bc87}header{border-bottom:1px solid #ffffff20;padding-bottom:16px}#mode{background:#e0bd8120;padding:6px;border-radius:5px;letter-spacing:0}article{text-align:center;padding:22px 0}h1,h2,strong{font:normal 34px Georgia;margin:7px 0}h2{font-size:22px}strong{display:block;font-size:38px;font-variant-numeric:tabular-nums}p,footer{color:#b8c3cb;font-size:13px;margin:6px 0}section{display:grid;grid-template-columns:1fr 1fr;gap:10px}aside{background:linear-gradient(165deg,#204f46,#12202a 80%);border:1px solid #417567;border-radius:15px;text-align:center;padding:17px 4px}aside+aside{background:linear-gradient(165deg,#633440,#241c28 80%);border-color:#804655}svg{width:46px}hr{border:0;border-top:1px solid #ffffff21;margin:14px}b{font-weight:500}#verdict{padding:16px 4px;text-align:center;color:#edd09a}#info{background:#ffffff07;border-radius:10px;padding:15px;line-height:1.6}footer{text-transform:none;letter-spacing:0;margin-top:18px;font-weight:400}#link{color:#9ee4c5}progress{width:100%;height:6px;accent-color:#dcbf83}button{padding:12px;background:#e9cf9d;color:#151515;border:0;border-radius:8px;font-weight:bold;width:100%;margin-top:12px}
+.detail{background:#101921;border-radius:12px;padding:14px;margin:10px 0}
+.line{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:4px;padding:9px 0;text-align:center;align-items:center;border-bottom:1px solid #ffffff12;font-size:13px}
+.line span{overflow-wrap:anywhere}.line span:nth-child(2){color:#b6c5cb}
+#mode{font-size:10px}header{flex-wrap:wrap}summary{cursor:pointer;color:#e0bd81}aside p{overflow-wrap:anywhere}
+</style>
+<main><header>♛ Crown of Machines <span id="mode">Conectando</span></header>
+<article><small>Irlanda · 1066 — 1120</small><h1 id="date">Disputa dinástica</h1><progress id="bar" max="1" value="0"></progress></article>
+<section id="cards"></section><div id="verdict"></div><p id="info"></p><div id="details"></div><button id="freeze" hidden>Pausar visualização</button>
+<footer><span id="link"></span><span id="stamp"></span></footer></main>
+<script>
+const el = id => document.getElementById(id)
+const key = location.hash.slice(1)
+const names = ['Guilherme','Ronan']
+const num = n => n == null ? '—' : n.toLocaleString('pt-BR',{maximumFractionDigits:3})
+const date = d => d ? d.split('-').reverse().join('/') : '—'
+const bool = v => v == null ? '—' : v ? 'Sim' : 'Não'
+let paused=false, busy=false
+
+function tag(parent,kind,value){
+  const node=document.createElement(kind)
+  node.textContent=value ?? '—'
+  parent.appendChild(node)
+  return node
+}
+
+function card(row,i){
+  const box=tag(el('cards'),'aside','')
+  box.innerHTML='<svg viewBox="0 0 60 70" fill="none" stroke="#efd6a2" stroke-width="2"><path d="M4 6L30 1 56 6V33Q55 54 30 67 Q5 54 4 33Z"/><path d="'+(i?'M13 18L47 48 M47 18L13 48 M30 9V57':'M9 43L30 19 51 43 M14 50L30 32 46 50')+'"/></svg>'
+  tag(box,'h2',names[i])
+  tag(box,'p',row?.primary_title)
+  tag(box,'hr','')
+  tag(box,'small','Renome estimado')
+  tag(box,'strong',num(row?.renown_earned))
+  tag(box,'p',num(row?.counties)+' condados')
+  tag(box,'hr','')
+  tag(box,'p',row ? date(row.game_date) : 'Sem dados válidos')
+  tag(box,'p',row?.at_war == null ? '—' : row.at_war ? 'Em guerra' : 'Em paz')
+}
+
+function verdict(a,b,sync){
+  if(!sync) return 'Comparação suspensa'
+  if(a.game_over || b.game_over) return 'Possível fim de jogo · conferir no CK3'
+  if(a.renown_earned==null || b.renown_earned==null) return 'Renome pendente'
+  const diff=a.renown_earned-b.renown_earned
+  if(diff) return names[diff>0?0:1]+' lidera por ≈ '+num(Math.abs(diff))
+  if(a.counties==null || b.counties==null) return 'Desempate pendente'
+  const c=a.counties-b.counties
+  return c ? names[c>0?0:1]+' à frente por condados' : 'Empate provisório'
+}
+
+function line(parent,items){
+  const div=tag(parent,'div','')
+  div.className='line'
+  items.forEach(x=>tag(div,'span',x))
+}
+
+function render({demo,role,rows,history}){
+  const [a,b]=rows
+  const sync=a?.game_date && a.game_date===b?.game_date
+  el('mode').textContent=(demo?'Simulação':'Arquivos')+' · '+(role==='juiz'?'Juiz':'Público')
+  el('cards').replaceChildren()
+  rows.forEach(card)
+  el('date').textContent=sync ? new Date(a.game_date+'T12:00:00').toLocaleDateString('pt-BR',
+    {day:'numeric',month:'long',year:'numeric'}) : 'Aguardando sincronia'
+  el('bar').value=sync ? (Date.parse(a.game_date)-Date.parse('1066-09-15'))/
+    (Date.parse('1120-01-01')-Date.parse('1066-09-15')) : 0
+  el('verdict').textContent=verdict(a,b,sync)
+  el('info').textContent=(demo?'Simulação de 2 minutos com dados fictícios. ':
+    'Últimos arquivos disponíveis. Confira a data no jogo. ')+
+    'Ganhos e gastos entre duas leituras podem se compensar. O juiz confirma o resultado.'
+  const details=el('details')
+  details.replaceChildren()
+  if(role==='juiz'){
+    const stats=tag(details,'div','')
+    stats.className='detail'
+    line(stats,['Guilherme','Arbitragem','Ronan'])
+    for(const [k,label,format] of [
+      ['ruler_name','Governante',v=>v],['alive','Vivo',bool],['has_heir','Herdeiro',bool],
+      ['gold','Ouro',num],['prestige','Prestígio',num],['piety','Piedade',num],
+      ['renown_total','Saldo',num],['renown_spent','Gasto est.',num],
+      ['active_schemes','Tramas',num],['game_over','Fim de jogo',bool],['sequence','Leitura nº',num]
+    ]) line(stats,[format(a?.[k]),label,format(b?.[k])])
+    const log=tag(details,'div','')
+    log.className='detail'
+    tag(log,'small','Histórico observado · renome')
+    line(log,['Guilherme','Data','Ronan'])
+    history.forEach(([d,x,y])=>line(log,[num(x),date(d),num(y)]))
+  }
+  el('freeze').hidden=false
+  el('link').textContent='● Painel conectado'
+  el('stamp').textContent='Consulta '+new Date().toLocaleTimeString('pt-BR')
+}
+
+async function refresh(){
+  if(paused || busy) return
+  busy=true
+  const controller=new AbortController()
+  const timer=setTimeout(()=>controller.abort(),4500)
+  try{
+    const res=await fetch('/placar',{headers:{'X-Viewer':key},signal:controller.signal})
+    if(!res.ok) throw Error()
+    const data=await res.json()
+    if(!paused) render(data)
+  }catch{
+    el('cards').replaceChildren()
+    el('details').replaceChildren()
+    el('date').textContent='Sem conexão'
+    el('bar').value=0
+    el('link').textContent='Desconectado'
+    el('verdict').textContent='Placar indisponível'
+    el('info').textContent='Confira a rede e abra o endereço completo exibido no PC.'
+  }finally{clearTimeout(timer); busy=false}
+}
+el('freeze').onclick=()=>{
+  paused=!paused
+  el('freeze').textContent=paused?'Retomar visualização':'Pausar visualização'
+  el('link').textContent=paused?'Visualização pausada':'Reconectando'
+  refresh()
+}
+refresh()
+setInterval(refresh,2000)
+</script></html>
