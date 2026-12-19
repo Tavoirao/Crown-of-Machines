@@ -28,7 +28,8 @@ O PLACAR da partida, pro painel do juiz. Separado do estado de decisão
   "at_war": false,
   "active_schemes": 0,
   "game_over": false,
-  "private": ["active_schemes"]
+  "private": ["active_schemes"],
+  "generated_at": "2026-12-19T11:07:00Z"
 }
 ```
 
@@ -36,9 +37,16 @@ O PLACAR da partida, pro painel do juiz. Separado do estado de decisão
 
 - Campo ilegível → `null` (nunca `0` pra "não sei").
 - `sequence` incrementa a cada atualização. Codificação UTF-8.
-- `renown_earned` = soma dos deltas POSITIVOS de `renown_total` ao longo da
-  partida (conta até o que foi gasto); `renown_spent` = soma dos deltas
-  negativos. É estimativa — precisão ligada à frequência de amostragem.
+- `renown_earned` = renome ADQUIRIDO na competição (inclui o gasto). No modo
+  save é EXATO: `accumulated` atual da dinastia menos o acumulado inicial
+  (fixado na 1ª leitura da partida); `renown_spent` idem. No modo simulado, sem
+  `accumulated`, vira estimativa por soma dos deltas de `renown_total`.
+- `generated_at` (OPCIONAL): hora UTC (ISO 8601) de cada emissão do leitor.
+  Serve pro painel classificar o arquivo em atualizado / desatualizado / sem
+  confirmação, com timeout configurável. É wall-clock do leitor, não tempo de
+  jogo: campanha pausada (leitor rodando, `game_date` parado) não é falha de
+  comunicação. Se o leitor PARA (identificação falha), o arquivo mantém o
+  `generated_at` antigo e o painel o trata como velho.
 - `game_over` NUNCA é decidido pelo leitor — só o juiz (Gustavo) confirma. Morte
   é apenas candidato a game over; o leitor avisa o juiz, e sucessão não decide
   sozinha.

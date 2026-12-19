@@ -35,13 +35,13 @@ import zipfile
 SCHEMA_VERSION = "0.2"
 PRIVATE_FIELDS = ["active_schemes"]  # nunca vao pro adversario
 
-# ordem do contrato v0.2
+# ordem do contrato v0.2 (generated_at e campo OPCIONAL, pra staleness)
 CONTRACT_FIELDS = [
     "schema_version", "match_id", "player", "sequence", "game_date",
     "ruler_id", "ruler_name", "dynasty_id", "primary_title", "counties",
     "gold", "prestige", "piety", "renown_total", "renown_earned",
     "renown_spent", "alive", "has_heir", "at_war", "active_schemes",
-    "game_over", "private",
+    "game_over", "private", "generated_at",
 ]
 
 
@@ -400,6 +400,8 @@ def build_record(args, state):
         rec["renown_earned"], rec["renown_spent"] = update_renown(state, rec["renown_total"])
     state["sequence"] = state.get("sequence", 0) + 1
     rec["sequence"] = state["sequence"]
+    # hora UTC desta emissao (wall-clock), pro painel detectar staleness
+    rec["generated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     return rec, note
 
 
