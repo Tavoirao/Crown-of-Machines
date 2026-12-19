@@ -10,7 +10,7 @@ import uuid
 NOTES = ('configuracao','mensagem','proposta','acordo','recusa','cumprimento',
          'possivel_quebra','verificacao','intervencao','erro','correcao','observacao')
 ACTORS = ('juiz','guilherme','ronan','ambos')
-SOURCES = ('simulacao','partida','teste','indefinido')
+SOURCES = ('simulacao','partida','teste','indefinido','dialogo')
 
 
 class Journal:
@@ -21,14 +21,14 @@ class Journal:
         self.lock = threading.RLock()
         self.match, self.mode = match, mode
         self.session = uuid.uuid4().hex
-        self.source = 'simulacao' if mode=='demo' else 'indefinido'
+        self.source = 'simulacao' if mode=='demo' else 'dialogo' if mode=='dialogo' else 'indefinido'
         self.db.execute('''CREATE TABLE IF NOT EXISTS events (
             id INTEGER PRIMARY KEY, session TEXT, utc TEXT, source TEXT,
             round_id INTEGER, game_date TEXT, actor TEXT, event TEXT, payload TEXT)''')
         self.db.execute('CREATE INDEX IF NOT EXISTS by_session ON events(session,event,id)')
         self.number = self.db.execute('SELECT COALESCE(MAX(round_id),0) FROM events').fetchone()[0]
         self.last = {}
-        self.add(self.number,None,'mesa','sessao_aberta',{'painel':'0.6','telemetria':'0.2','acoes':'0.1'})
+        self.add(self.number,None,'mesa','sessao_aberta',{'painel':'0.7','telemetria':'0.2','acoes':'0.1'})
 
     def add(self, number, date, actor, kind, payload):
         with self.lock, self.db:
@@ -37,6 +37,32 @@ class Journal:
                 (self.session,now,self.source,number,date,actor,kind,
                  json.dumps(payload,allow_nan=False)))
             self.number=max(self.number,number)
+
+    def checkpoint(self):
+        """Obtém o último diálogo incompleto usando apenas falas confirmadas."""
+        if self.mode!='dialogo':
+            return None
+        with self.lock:
+            start=self.db.execute("SELECT id,payload FROM events WHERE event='dialogo_inicio' "
+                                  "ORDER BY id DESC LIMIT 1").fetchone()
+            if start is None:
+                return None
+            settings=json.loads(start[1])
+            history=[]
+            for actor,event,payload in self.db.execute(
+                    "SELECT actor,event,payload FROM events WHERE id>? AND event IN "
+                    "('conversa','dialogo_fim') ORDER BY id",(start[0],)):
+                data=json.loads(payload)
+                if event=='dialogo_fim':
+                    if data.get('complete'):
+                        return None
+                elif data.get('canal')=='automatico':
+                    if data['turno']!=len(history)+1:
+                        return None
+                    history.append(dict(autor=actor,texto=data['text']))
+        if len(history)>=settings['limit']:
+            return None
+        return dict(id=start[0],history=history,**settings)
 
     def chat(self, after):
         # A posição na sala não revela quantos eventos privados ocorreram.

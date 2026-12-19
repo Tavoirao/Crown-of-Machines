@@ -45,12 +45,30 @@
 #compose textarea{font:16px system-ui;background:#0c161d;color:#fff;border-radius:8px;width:100%;padding:10px;border:1px solid #50636b}
 #compose button{min-height:44px}#roomstate{color:#a4ccb9}
 body.chat main>:not(header):not(#room){display:none}
+body.talk main>:not(header):not(#room):not(#journal):not(footer){display:none}
+#autobox textarea,#autobox input{background:#0c161d;color:#fff;border:1px solid #46606c;border-radius:8px;padding:10px;font:16px system-ui;width:100%;min-width:0}
+#autobox label{display:block;color:#e4cd9e;font-size:13px;margin:8px 0;min-width:0}
+#autobox button{min-height:46px;margin:6px 0}
+#autobox button:disabled{opacity:.45}
+#haltTalk{background:#662f39;color:white}
+#talkstate{color:#97e0c2}
+#talkerror{color:#ffc89a}
 </style>
 <main><header>♛ Crown of Machines <span id="mode">Conectando</span></header>
 <details id="room" hidden>
 <summary>Conversa livre <small id="unread"></small></summary>
 <p id="roomstate" role="status"></p>
-<p>Guilherme, Ronan e o juiz podem ler. O diário grava cada mensagem. Envio manual, sem comandos de jogo.</p>
+<div id="autobox" hidden>
+<p>Duas novas sessões, sem CK3. Consome os limites das contas. O tema e até seis falas recentes são enviados aos serviços.</p>
+<label>Tema da conversa<textarea id="topic" rows="3" maxlength="800" placeholder="Sobre o que Guilherme e Ronan devem conversar?"></textarea></label>
+<section><label>Falas no total<input id="turns" type="number" min="2" max="12" value="4"></label>
+<label>Intervalo (s)<input id="delay" type="number" min="5" max="120" value="15"></label></section>
+<section><button id="startTalk">Começar</button><button id="haltTalk" disabled>Pausar e salvar</button></section>
+<div id="savedTalk" hidden><p id="savedDesc"></p><button id="resumeTalk">Retomar conversa</button>
+<details><summary>Rever falas salvas</summary><div id="savedMessages"></div></details></div>
+<p id="talkstate" role="status"></p><p id="talkerror" role="alert"></p>
+</div>
+<p id="manualinfo">Guilherme, Ronan e o juiz podem ler. O diário grava cada mensagem. Envio manual, sem comandos de jogo.</p>
 <div id="thread" role="log" aria-label="Mensagens da sessão"></div>
 <form id="compose" hidden>
 <textarea id="draft" maxlength="4000" rows="4" aria-label="Mensagem" placeholder="Escreva ou cole a mensagem do seu lado…" required></textarea>
@@ -71,7 +89,7 @@ body.chat main>:not(header):not(#room){display:none}
 <option value="correcao">Correção de registro</option><option value="observacao">Observação</option>
 </select>
 <div id="sourceBox"><label for="source">Origem desta sessão · fixa após classificar</label>
-<select id="source"><option value="indefinido">Ainda não confirmada</option><option value="teste">Teste técnico</option>
+<select id="source"><option value="dialogo" hidden>Diálogo automático</option><option value="indefinido" selected>Ainda não confirmada</option><option value="teste">Teste técnico</option>
 <option value="simulacao">Simulação</option><option value="partida">Partida real</option></select></div>
 <label for="actor">Quem participou</label><select id="actor"><option value="juiz">Juiz</option>
 <option value="guilherme">Guilherme</option><option value="ronan">Ronan</option><option value="ambos">Ambos</option></select>
@@ -270,9 +288,59 @@ el('csvFile').onclick=()=>download('pesquisa.csv')
 el('privateFile').onclick=()=>{
   if(confirm('O JSON inclui mensagens, planos e intrigas. Salvar uma cópia privada neste dispositivo?')) download('privado.json')
 }
-function render({demo,role,rows,history,round,network,journal}){
+let talkInit=false, checkpoint=null
+function showTalk(data){
+  if(!talkInit){
+    document.body.classList.add('talk')
+    el('autobox').hidden=false
+    el('manualinfo').hidden=true
+    el('room').open=true
+    talkInit=true
+  }
+  el('mode').textContent='Conversa · Juiz'
+  el('talkstate').textContent=data.status+' · '+data.count+' / '+data.limit
+  for(const id of ['startTalk','topic','turns','delay']) el(id).disabled=data.active
+  el('haltTalk').disabled=!data.active
+  checkpoint=data.saved
+  el('savedTalk').hidden=!checkpoint
+  if(checkpoint){
+    const n=checkpoint.history.length
+    el('savedDesc').textContent='Salvo · '+n+' de '+checkpoint.limit+' falas · Próximo: '+
+      names[n%2]+' · '+checkpoint.topic
+    el('savedMessages').replaceChildren()
+    checkpoint.history.forEach(m=>tag(el('savedMessages'),'p',m.autor+' — '+m.texto))
+  }
+  el('link').textContent='● Painel conectado'
+}
+async function talk(action){
+  const data={action}
+  if(action==='retomar'){
+    if(!checkpoint) return
+    Object.assign(data,{id:checkpoint.id,count:checkpoint.history.length})
+  }
+  if(action==='iniciar'){
+    if(checkpoint && !confirm('Começar outro diálogo? O anterior ficará no diário, mas não poderá mais ser retomado.')) return
+    Object.assign(data,{topic:el('topic').value.trim(),limit:Number(el('turns').value),delay:Number(el('delay').value)})
+    if(!data.topic || !el('turns').checkValidity() || !el('delay').checkValidity() || !data.limit || !data.delay){
+      el('talkerror').textContent='Informe o tema, 2 a 12 falas e 5 a 120 segundos.'
+      return
+    }
+    el('startTalk').disabled=true
+  }
+  el('talkerror').textContent=''
+  try{
+    const res=await fetch('/dialogo',{method:'POST',headers:{'X-Viewer':key,'Content-Type':'application/json'},body:JSON.stringify(data)})
+    if(!res.ok) throw Error()
+    showTalk(await res.json())
+  }catch{el('talkerror').textContent='Comando sem confirmação. Confira o PC antes de tentar de novo.'}
+}
+el('resumeTalk').onclick=()=>talk('retomar')
+el('startTalk').onclick=()=>talk('iniciar')
+el('haltTalk').onclick=()=>talk('parar')
+function render({demo,role,rows,history,round,network,journal,dialogue}){
   journalView(journal)
   if(role==='juiz' && journal) connectRoom()
+  if(dialogue) return showTalk(dialogue)
   const [a,b]=rows
   const sync=a?.game_date && a.game_date===b?.game_date
   controls(round,sync,demo)
@@ -369,7 +437,7 @@ async function readRoom(){
       const row=tag(box,'article','')
       row.className=m.actor
       const time=new Date(m.utc).toLocaleTimeString('pt-BR')
-      tag(row,'small',m.actor+' · '+time+' · R'+m.number+' · '+date(m.date))
+      tag(row,'small',m.actor+' · '+time+(mode==='dialogo'?' · automático':' · R'+m.number+' · '+date(m.date)))
       tag(row,'p',m.text)
       offset++
     }

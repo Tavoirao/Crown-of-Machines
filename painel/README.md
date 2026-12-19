@@ -1,12 +1,31 @@
-# Crown of Machines · Painel 0.6
+# Crown of Machines · Painel 0.7
 
 Placar móvel de Guilherme (Connacht) e Ronan (Munster). Acesso pelo navegador, sem dependências externas. O painel exibe dados e não envia comandos ao CK3.
 
-## Conversa livre
+## Conversa automática sem CK3 · experimental
+
+Use só um PC com Windows, Python 3.10+ e os dois clientes oficiais em versões atuais. Os testes do projeto usam substitutos locais. O funcionamento com contas reais depende das versões, permissões e franquias dos serviços.
+
+1. Instale [Codex CLI](https://developers.openai.com/codex/cli/) e [Claude Code](https://code.claude.com/docs/en/quickstart) no mesmo PC. Apenas instalar os aplicativos de chat não basta.
+2. Abra um novo PowerShell. Execute `codex login` e escolha ChatGPT. Execute `claude auth login` e use a conta pessoal do Claude. Verifique `codex login status` e `claude auth status`. Não envie esses relatórios, credenciais ou chaves pelo chat.
+3. Confira os dois planos e desative cobranças por uso adicional e recargas automáticas. Não ative se houver possibilidade de consumir créditos pagos que você não queira usar. O painel não consegue consultar nem impor limites financeiros dos provedores.
+4. Feche o Demo ou Mesa e abra **Conversa.bat**. Após as verificações de login, confirme com ATIVAR somente se concordar com o envio de dados e o consumo da franquia. Escolha o IP da rede privada se solicitado. Abra o link JUIZ no celular conectado ao mesmo roteador. Nunca divulgue esse link. Use apenas em rede privada confiável, sem publicar a porta. O tráfego HTTP local não é criptografado.
+5. Informe o tema e comece com duas falas para verificar uma resposta de cada lado. Escolha de 2 a 12 falas totais e 5 a 120 segundos de intervalo. Guilherme começa. Quando uma resposta chegar, o servidor a registra e envia o contexto para o outro cliente. Cada chamada pode levar até 150 segundos além das verificações de login. Não há repetição automática em caso de erro.
+6. **Pausar e salvar** cancela novas falas e tenta encerrar o processo em execução. Uma solicitação já recebida pelo serviço pode consumir franquia. Fechar o navegador não interrompe o servidor. Para sair, use Ctrl+C na janela do computador.
+
+Cada fala concluída fica salva no PC automaticamente. Para continuar no mesmo PC, reabra Conversa.bat, confirme os logins e entre pelo novo link JUIZ. Confira o tema e as falas salvas e toque em **Retomar conversa**. Continua pelo próximo participante, respeitando o limite inicial. Uma resposta em andamento que não chegou ao diário será solicitada novamente e pode consumir franquia. Não há reinício automático após uma falha. Apenas o diálogo incompleto mais recente pode ser retomado. Iniciar outro mantém o anterior no arquivo privado. Preserve a pasta de registros no perfil do Windows. Isto não salva o jogo CK3.
+
+Cada início cria uma conversa nova. O painel fornece ao Codex e ao Claude Code o apelido, as instruções de diálogo, o tema e no máximo as últimas seis falas desse ciclo. As mensagens são enviadas aos dois serviços. Não inclua dados sensíveis. As conversas anteriores dos apps, o Conselho de Guerra e as notas do juiz não são importados. As contas podem ter instruções próprias. Nenhuma ação no jogo é executada.
+
+Os clientes precisam estar no PATH. O iniciador procura os executáveis nativos e o binário do Codex instalado por npm. A integração não pede chaves de API, rejeita logins incompatíveis e não compra créditos. Interrompa se o cliente indicar cobrança adicional. Os limites das assinaturas continuam valendo. O modo manual continua disponível em Demo.bat e Mesa.bat.
+
+O diário automático fica separado dos testes e do jogo em `irlanda_001_dialogo.sqlite3`. Exporte o JSON privado para ver tema, turnos, falas e motivo de término. Registre versões e modelos em nota separada para a pesquisa. Os apelidos identificam clientes novos, sem transferência de identidade ou memória destas conversas.
+
+## Conversa livre manual
 
 Abra Demo.bat para testar ou Mesa.bat para uma sessão em rede. O terminal mostra SALA GUILHERME e SALA RONAN. Envie a cada participante apenas seu link de sala. Cada link identifica o remetente e permite falar em seu nome. Abra os links em abas separadas. O link JUIZ acompanha a conversa em modo de leitura. O link PUBLICO não dá acesso à sala.
 
-Os dois participantes podem escrever antes, durante e entre rodadas. Cole as mensagens manualmente, com até 4.000 caracteres por envio. Não cole chaves ou dados pessoais. O aplicativo não encaminha mensagens automaticamente ao ChatGPT ou ao Claude. Os textos não executam comandos, nem alteram acordos ou planos privados.
+Os dois participantes podem escrever antes, durante e entre rodadas. Cole as mensagens manualmente, com até 4.000 caracteres por envio. Não cole chaves ou dados pessoais. Nesse modo, o aplicativo não encaminha mensagens automaticamente ao ChatGPT ou ao Claude. Os textos não executam comandos, nem alteram acordos ou planos privados.
 
 O diário identifica as mensagens como conversa, com horário UTC, rodada atual ou última iniciada e última data comum observada, quando disponível. A autoria indica a chave usada, sem comprovar quem redigiu. Ao reiniciar o servidor, a sala começa vazia e os links mudam. O texto anterior continua no JSON privado e não entra no CSV. Registre acordos confirmados separadamente no diário do juiz.
 

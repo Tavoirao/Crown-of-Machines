@@ -79,6 +79,7 @@ class Scoreboard:
         self.lock = threading.RLock()
         self.network = network
         self.round = Round(demo=not live)
+        self.dialogue = None
         self.log = None
         self.last = {}
         self.history = deque(maxlen=12)
@@ -86,7 +87,7 @@ class Scoreboard:
 
     def track(self, folder):
         mode = 'rede' if self.network else 'local' if self.live else 'demo'
-        self.log = Journal(folder,MATCH,mode)
+        self.log = Journal(folder,MATCH,'dialogo' if self.dialogue else mode)
         self.round.number = self.log.number
         self.round.log = self.log
         self.observed_date = None
@@ -116,6 +117,12 @@ class Scoreboard:
 
     def snapshot(self, role):
         with self.lock:
+            if self.dialogue:
+                info=self.log.status()
+                info['number']=0
+                if role!='juiz':
+                    return {'role':role}
+                return dict(role=role,journal=info,dialogue=self.dialogue.view())
             tick = int(time.monotonic()-self.start)//4 % 30
             rows = []
             for name in PLAYERS:
@@ -190,7 +197,7 @@ class View(BaseHTTPRequestHandler):
 
     def do_POST(self):
         token=self.headers.get('X-Viewer','').encode()
-        if self.path in ('/comando','/nota'):
+        if self.path in ('/comando','/nota','/dialogo'):
             keys={'juiz':KEYS['juiz']}
         elif self.path=='/conversa':
             keys=CHAT
@@ -207,7 +214,15 @@ class View(BaseHTTPRequestHandler):
                 raise ValueError
             self.connection.settimeout(5)
             data=json.loads(self.rfile.read(size))
-            if self.path=='/conversa':
+            if board.dialogue and self.path not in ('/nota','/dialogo'):
+                return self.send_error(403)
+            if self.path=='/dialogo':
+                if not board.dialogue or not isinstance(data,dict):
+                    raise ValueError
+                if any(key in str(data.get('topic','')) for key in [*KEYS.values(),*AGENTS.values(),*CHAT.values()]):
+                    raise ValueError
+                result=board.dialogue.command(data)
+            elif self.path=='/conversa':
                 if not board.log or not isinstance(data,dict) or set(data)!={'text'}:
                     raise ValueError
                 text=data['text']
@@ -244,7 +259,7 @@ class View(BaseHTTPRequestHandler):
             mime='text/html'
         elif self.path.startswith('/conversa?apos='):
             token=self.headers.get('X-Viewer','').encode()
-            readers={**CHAT,'juiz':KEYS['juiz']}
+            readers={'juiz':KEYS['juiz']} if board.dialogue else {**CHAT,'juiz':KEYS['juiz']}
             role=next((k for k,v in readers.items() if secrets.compare_digest(token,v.encode())),None)
             if not board.log or not role:
                 return self.send_error(403)
@@ -266,6 +281,8 @@ class View(BaseHTTPRequestHandler):
             role=next((k for k,v in KEYS.items() if secrets.compare_digest(token,v.encode())),None)
             if not role:
                 return self.send_error(403)
+            if board.dialogue and role!='juiz':
+                return self.send_error(403)
             body=json.dumps(board.snapshot(role),allow_nan=False).encode()
             mime='application/json'
         else:
@@ -283,6 +300,14 @@ class View(BaseHTTPRequestHandler):
 
 
 if __name__=='__main__':
+    if os.getenv('CROWN_TALK')=='1':
+        import dialogo
+        try:
+            board.dialogue=dialogo.Dialogue(board,dialogo.prepare())
+        except dialogo.Failure as error:
+            raise SystemExit(str(error))
+        except (OSError,ValueError,AttributeError):
+            raise SystemExit('Confira codex login status e claude auth status no terminal.')
     nets=[ipaddress.ip_network(n) for n in ('192.168.0.0/16','10.0.0.0/8','172.16.0.0/12')]
     ips=[s for s in socket.gethostbyname_ex(socket.gethostname())[2]
          if any(ipaddress.ip_address(s) in n for n in nets)]
@@ -305,7 +330,9 @@ if __name__=='__main__':
 
     watcher=threading.Thread(target=collect,daemon=True)
     watcher.start()
-    if NETWORK:
+    if board.dialogue:
+        print('Conversa automatica - abra JUIZ e escolha o tema.')
+    elif NETWORK:
         print('MESA EM REDE - um codigo por participante')
         for name, key in AGENTS.items():
             print(name, ip+'|'+name+'|'+key)
@@ -314,8 +341,10 @@ if __name__=='__main__':
     if ip=='127.0.0.1':
         print('Rede privada nao encontrada. Somente neste PC.')
     for role,key in KEYS.items():
+        if board.dialogue and role!='juiz': continue
         print(role.upper(), 'http://'+ip+':8765/#'+key)
     for name,key in CHAT.items():
+        if board.dialogue: continue
         print('SALA',name.upper(),'http://'+ip+':8765/#sala/'+key)
     print('Nao compartilhe o link do juiz. Ctrl+C para sair.')
     try:
@@ -326,6 +355,10 @@ if __name__=='__main__':
         stop_recording.set()
         watcher.join()
         server.server_close()
+        if board.dialogue:
+            board.dialogue.command({'action':'parar'})
+            if board.dialogue.thread:
+                board.dialogue.thread.join(timeout=4)
         with board.lock:
             if board.round.phase in ('Análise','Prontos','Execução'):
                 board.round.end('Interrompida','Servidor encerrado')
