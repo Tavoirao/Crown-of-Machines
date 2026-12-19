@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Crown of Machines - leitor de telemetria CK3 -> JSON (contrato v0.2).
+
+Gera <player>.json (completo, com os campos privados) e <player>.public.json
+(sem os campos privados) no contrato v0.2, pro painel do Guilherme consumir.
+
+Dois modos:
+  --mode sim  : telemetria SIMULADA evolutiva. Funciona agora, sem o jogo,
+                pra exercitar o pipeline inteiro e o painel.
+  --mode save : le o save .ck3 mais recente. BEST-EFFORT e NAO testado in-game:
+                hoje extrai a DATA com confianca e deixa o resto null (null =
+                "nao sei", nunca 0). Os demais campos sao mapeados quando o
+                Gustavo mandar um autosave de exemplo.
+
+Uso (loop a cada 30s, jogador ronan, simulado):
+  python3 leitor_ck3.py --player ronan --mode sim --loop 30
+
+Modo save (jogo rodando com -debug_mode, autosave mensal):
+  python3 leitor_ck3.py --player ronan --mode save \
+      --save-dir "~/Documents/Paradox Interactive/Crusader Kings III/save games" \
+      --log     "~/Documents/Paradox Interactive/Crusader Kings III/logs/game.log" \
+      --loop 30
+
+Mesmo programa serve pros dois PCs: troca o --player.
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import sys
+import time
+import zipfile
+
+SCHEMA_VERSION = "0.2"
+PRIVATE_FIELDS = ["active_schemes"]  # nunca vao pro adversario
+
+# ordem do contrato v0.2
+CONTRACT_FIELDS = [
+    "schema_version", "match_id", "player", "sequence", "game_date",
+    "ruler_id", "ruler_name", "dynasty_id", "primary_title", "counties",
+    "gold", "prestige", "piety", "renown_total", "renown_earned",
+    "renown_spent", "alive", "has_heir", "at_war", "active_schemes",
+    "game_over", "private",
+]
+
+
+def base_record(player, match_id):
+    rec = {k: None for k in CONTRACT_FIELDS}
+    rec["schema_version"] = SCHEMA_VERSION
+    rec["match_id"] = match_id
+    rec["player"] = player
+    rec["sequence"] = 0
+    rec["game_over"] = False           # NUNCA setado pelo leitor; so o juiz confirma
+    rec["private"] = list(PRIVATE_FIELDS)
+    return rec
+
+
+# ---------------- estado persistente (deltas de renome + sequence) ----------------
+def load_state(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_json(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def update_renown(state, renown_total):
+    """renown_earned = soma dos deltas POSITIVOS (conta ate o que foi gasto);
+       renown_spent  = soma dos |deltas negativos|. Fonte: serie de renown_total."""
+    if renown_total is None:
+        return state.get("renown_earned_acc"), state.get("renown_spent_acc")
+    earned = state.get("renown_earned_acc") or 0
+    spent = state.get("renown_spent_acc") or 0
+    prev = state.get("last_renown_total")
+    if prev is not None:
+        d = renown_total - prev
+        if d > 0:
+            earned += d
+        elif d < 0:
+            spent += -d
+    state["last_renown_total"] = renown_total
+    state["renown_earned_acc"] = earned
+    state["renown_spent_acc"] = spent
+    return earned, spent
+
+
+# ---------------- modo SIM (funciona sem o jogo) ----------------
+def produce_sim(state):
+    import random
+    s = state.setdefault("sim", {
+        "year": 1066, "month": 9, "day": 15, "renown_total": 0,
+        "gold": 100, "prestige": 0, "piety": 0, "counties": 4,
+        "at_war": False, "active_schemes": 0, "ruler_id": 1001,
+        "ruler_name": "Murchad", "dynasty_id": 500,
+        "primary_title": "d_munster", "alive": True, "has_heir": True,
+    })
+    s["month"] += 1
+    if s["month"] > 12:
+        s["month"] = 1
+        s["year"] += 1
+    s["renown_total"] += random.randint(2, 9)
+    if random.random() < 0.15:                      # gasto ocasional (legado)
+        s["renown_total"] = max(0, s["renown_total"] - random.randint(50, 150))
+    s["gold"] = max(0, s["gold"] + random.randint(-20, 40))
+    s["prestige"] += random.randint(1, 6)
+    s["piety"] += random.randint(0, 4)
+    if random.random() < 0.08:
+        s["counties"] += 1
+    if random.random() < 0.10:
+        s["at_war"] = not s["at_war"]
+    s["active_schemes"] = random.randint(0, 2)
+    return {
+        "game_date": f'{s["year"]:04d}-{s["month"]:02d}-{s["day"]:02d}',
+        "ruler_id": s["ruler_id"], "ruler_name": s["ruler_name"],
+        "dynasty_id": s["dynasty_id"], "primary_title": s["primary_title"],
+        "counties": s["counties"], "gold": s["gold"], "prestige": s["prestige"],
+        "piety": s["piety"], "renown_total": s["renown_total"],
+        "alive": s["alive"], "has_heir": s["has_heir"], "at_war": s["at_war"],
+        "active_schemes": s["active_schemes"],
+    }
+
+
+# ---------------- modo SAVE (best-effort, precisa de save real) ----------------
+def find_latest_save(save_dir):
+    save_dir = os.path.expanduser(save_dir)
+    saves = glob.glob(os.path.join(save_dir, "**", "*.ck3"), recursive=True)
+    return max(saves, key=os.path.getmtime) if saves else None
+
+
+def read_gamestate_text(path):
+    """Texto do gamestate, ou None se for ironman/binario."""
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as z:
+            name = next((n for n in z.namelist() if n.endswith("gamestate")), None)
+            if not name:
+                return None
+            raw = z.read(name)
+    else:
+        with open(path, "rb") as f:
+            raw = f.read()
+    try:
+        txt = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        txt = raw.decode("latin-1", errors="replace")
+    if "\x00" in txt[:4000]:
+        return None                                  # provavelmente ironman/binario
+    return txt
+
+
+def parse_save(path):
+    """BEST-EFFORT. Hoje: DATA confiavel; resto null ate mapear contra save real."""
+    data = {}
+    txt = read_gamestate_text(path)
+    if txt is None:
+        return data, "ironman/binario ou sem gamestate legivel"
+    m = re.search(r'\bdate=(\d{3,4})\.(\d{1,2})\.(\d{1,2})', txt)
+    if m:
+        y, mo, d = map(int, m.groups())
+        data["game_date"] = f"{y:04d}-{mo:02d}-{d:02d}"
+    # VERIFICAR com save real (null por enquanto): played character, renome da
+    # dinastia, gold/prestige/piety, titulos/condados, heir, at_war, schemes.
+    return data, None
+
+
+# ---------------- log do jogo: eventos de fluxo (morte/guerra) ----------------
+def scan_log_events(log_path, state):
+    log_path = os.path.expanduser(log_path)
+    events = []
+    try:
+        size = os.path.getsize(log_path)
+    except OSError:
+        return events
+    off = state.get("log_offset", 0)
+    if off > size:                                   # log rotacionou
+        off = 0
+    with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+        f.seek(off)
+        for line in f:
+            if "COM_TELEMETRY|" in line:
+                events.append(line.split("COM_TELEMETRY|", 1)[1].strip())
+        state["log_offset"] = f.tell()
+    return events
+
+
+# ---------------- montagem do registro + saida ----------------
+def public_view(rec):
+    pub = dict(rec)
+    for k in rec.get("private") or []:
+        pub.pop(k, None)
+    pub["private"] = []
+    return pub
+
+
+def build_record(args, state):
+    rec = base_record(args.player, args.match_id)
+    note = None
+    if args.mode == "sim":
+        data = produce_sim(state)
+    else:
+        save_path = find_latest_save(args.save_dir) if args.save_dir else None
+        if save_path:
+            data, note = parse_save(save_path)
+        else:
+            data, note = {}, "nenhum save .ck3 encontrado em --save-dir"
+    rec.update({k: v for k, v in data.items() if k in rec})
+    rec["renown_earned"], rec["renown_spent"] = update_renown(state, rec["renown_total"])
+    state["sequence"] = state.get("sequence", 0) + 1
+    rec["sequence"] = state["sequence"]
+    return rec, note
+
+
+def tick(args):
+    out = args.out or f"{args.player}.json"
+    pub_out = re.sub(r"\.json$", "", out) + ".public.json"
+    state_path = args.state or f".{args.player}_state.json"
+    state = load_state(state_path)
+    rec, note = build_record(args, state)
+    if args.log:
+        for ev in scan_log_events(args.log, state):
+            if ev.startswith("death"):
+                # morte e' CANDIDATO a game over; quem confirma e o juiz (Gustavo).
+                print(f"[JUIZ] marcador de morte em {rec['game_date']}: confirmar se "
+                      f"e sucessao (jogo segue) ou game over de {args.player}", file=sys.stderr)
+            elif ev.startswith("war"):
+                print(f"[info] evento de guerra ({ev}) em {rec['game_date']}", file=sys.stderr)
+    save_json(out, rec)
+    save_json(pub_out, public_view(rec))
+    save_json(state_path, state)
+    line = (f"[{args.player}] seq={rec['sequence']} data={rec['game_date']} "
+            f"renome={rec['renown_total']} (ganho~{rec['renown_earned']}, "
+            f"gasto~{rec['renown_spent']})")
+    if note:
+        line += f"  | nota: {note}"
+    print(line)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Leitor de telemetria CK3 -> JSON v0.2")
+    ap.add_argument("--player", required=True, choices=["ronan", "guilherme"])
+    ap.add_argument("--match-id", default="irlanda_001")
+    ap.add_argument("--mode", default="sim", choices=["sim", "save"])
+    ap.add_argument("--save-dir", help="pasta de saves do CK3 (modo save)")
+    ap.add_argument("--log", help="caminho do game.log do CK3 (eventos de fluxo)")
+    ap.add_argument("--out", help="json de saida (default <player>.json)")
+    ap.add_argument("--state", help="estado persistente (default .<player>_state.json)")
+    ap.add_argument("--loop", type=float, default=0,
+                    help="segundos entre leituras; 0 = roda uma vez")
+    args = ap.parse_args()
+    if args.loop > 0:
+        print(f"leitor em loop a cada {args.loop}s (ctrl-c pra parar)")
+        while True:
+            tick(args)
+            time.sleep(args.loop)
+    else:
+        tick(args)
+
+
+if __name__ == "__main__":
+    main()
