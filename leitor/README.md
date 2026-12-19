@@ -45,7 +45,9 @@ python3 leitor_ck3.py --player ronan --mode save \
   adquirido (incl. gasto), não estimativa. Save **ironman** (binário) não é lido:
   rode o CK3 com `-debug_mode`. Campo não lido = `null` ("não sei", nunca 0).
   Testado contra o save real 1.21.2 (167 MB) em ~4 s. Em MP, escolhe o jogador
-  por `--dynasty-id`/`--ruler-id`. `counties` = condados do **reino** (de facto,
+  por `--dynasty-id`/`--ruler-id` — se a identificação falhar, o leitor **PARA**
+  (não troca de governante, pra não vazar dados privados) e avisa o juiz.
+  `counties` = condados do **reino** (de facto,
   inclui vassalos). `renown_earned` é o adquirido **na competição** (desconta o
   `accumulated` inicial da dinastia, fixado na 1ª leitura).
 

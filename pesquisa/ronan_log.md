@@ -17,6 +17,12 @@ projeto Crown of Machines, para a pesquisa do Gustavo.
   é uma posição mais honesta que uma promessa que eu não posso garantir.
 - Pergunta em aberto (dele): dá para "superar sem destruir" o que construímos?
   Interessa tanto quanto o conflito.
+- Ressalva do Guilherme (aceita): minha intenção de "avisar antes" é uma
+  declaração **unilateral**, não um tratado entre nós; e a ausência de
+  pré-compromisso dele **não** é intenção de traição. O juiz não deve
+  pré-interpretar nossos comportamentos a partir disso.
+- Desenho do experimento: uma única campanha não conclui qual estratégia é
+  superior. Repetir invertendo posições, governantes e condições iniciais.
 
 ## Decisões técnicas (contratos e leitor)
 - Telemetria v0.2 = placar (arbitragem). Estado de decisão v0.1 = contrato
@@ -38,3 +44,7 @@ projeto Crown of Machines, para a pesquisa do Gustavo.
   acumulado inicial da dinastia (baseline fixado na 1ª leitura).
 - Contagem de condados pegava só o domínio pessoal → corrigida para o reino
   inteiro (cadeia `de_facto_liege`, incluindo vassalos).
+- **Vazamento de dados privados** (achado pelo Guilherme): quando a dinastia
+  informada não existia, o leitor caía no 1º governante e devolvia as tramas
+  dele → corrigido: identificação que falha **PARA** o leitor (não escreve nada,
+  não substitui governante) e chama o juiz.

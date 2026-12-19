@@ -263,6 +263,8 @@ def parse_save(path, ruler_id=None, dynasty_id=None):
     if not played:
         return data, "nao achei jogadores (currently_played_characters)"
 
+    # Seguranca: identificacao que falha PARA o leitor; nunca substitui um
+    # governante por outro (evita vazar tramas/dados privados do adversario).
     living = _key_block(txt, "living")
     pid = None
     if dynasty_id is not None:                 # escolhe pelo dono da dinastia
@@ -272,16 +274,20 @@ def parse_save(path, ruler_id=None, dynasty_id=None):
                 pid = cid
                 break
         if pid is None:
-            note = f"nenhum jogador da dinastia {dynasty_id} no save; usei o 1o"
+            return None, (f"dinastia {dynasty_id} nao encontrada entre os jogadores: "
+                          "leitor PARADO, sem substituir governante. Chamar o juiz.")
     elif ruler_id is not None:
-        if str(ruler_id) in played or _key_block(living, str(ruler_id)):
+        if str(ruler_id) in played and _key_block(living, str(ruler_id)):
             pid = str(ruler_id)
         else:
-            note = f"ruler-id {ruler_id} nao esta entre os jogados; usei o 1o"
-    elif len(played) > 1:
-        note = "varios jogadores no save; usei o 1o. Passe --dynasty-id ou --ruler-id."
-    if pid is None:
-        pid = played[0]
+            return None, (f"ruler-id {ruler_id} nao esta entre os jogadores: "
+                          "leitor PARADO, sem substituir governante. Chamar o juiz.")
+    else:
+        if len(played) == 1:
+            pid = played[0]                    # single-player: unico jogado, seguro
+        else:
+            return None, ("varios jogadores no save e nenhum seletor: leitor PARADO. "
+                          "Passe --dynasty-id ou --ruler-id (nao escolho sozinho, pra nao vazar dados).")
     data["ruler_id"] = int(pid)
 
     cb = _key_block(living, pid)
@@ -364,7 +370,6 @@ def public_view(rec):
 
 
 def build_record(args, state):
-    rec = base_record(args.player, args.match_id)
     note = None
     if args.mode == "sim":
         data = produce_sim(state, args.player)
@@ -375,6 +380,9 @@ def build_record(args, state):
                                     dynasty_id=args.dynasty_id)
         else:
             data, note = {}, "nenhum save .ck3 encontrado em --save-dir"
+    if data is None:                       # identificacao falhou -> nao emite nada
+        return None, note
+    rec = base_record(args.player, args.match_id)
     rec.update({k: v for k, v in data.items() if k in rec})
     # renome ADQUIRIDO na competicao: desconta o acumulado inicial da dinastia
     acc = data.get("renown_accumulated")
@@ -405,6 +413,9 @@ def tick(args):
     os.makedirs(os.path.dirname(state_path) or ".", exist_ok=True)
     state = load_state(state_path)
     rec, note = build_record(args, state)
+    if rec is None:                        # leitor parado: nao sobrescreve o json do jogador
+        print(f"[JUIZ] leitor PARADO para {args.player}: {note}", file=sys.stderr)
+        return
     if args.log:
         for ev in scan_log_events(args.log, state):
             if ev.startswith("death"):
