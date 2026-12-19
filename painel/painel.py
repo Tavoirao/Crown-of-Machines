@@ -1,5 +1,7 @@
 """Painel de arbitragem e coordenação. Python 3.10+."""
 import datetime
+import sqlite3
+from pesquisa import Journal
 import ipaddress
 import json
 import math
@@ -76,9 +78,18 @@ class Scoreboard:
         self.lock = threading.RLock()
         self.network = network
         self.round = Round(demo=not live)
+        self.log = None
         self.last = {}
         self.history = deque(maxlen=12)
         self.start = time.monotonic()
+
+    def track(self, folder):
+        mode = 'rede' if self.network else 'local' if self.live else 'demo'
+        self.log = Journal(folder,MATCH,mode)
+        self.round.number = self.log.number
+        self.round.log = self.log
+        self.observed_date = None
+        self.outages = set()
 
     def load(self, player, tick):
         if not self.live:
@@ -97,6 +108,8 @@ class Scoreboard:
                          or row['game_date'] < previous['game_date']
                          or (row['sequence']==previous['sequence'] and row!=previous)):
             raise ValueError('Atualização fora de ordem')
+        if self.log:
+            self.log.observation(self.round.number,row)
         self.last[player] = row
         return row
 
@@ -107,18 +120,31 @@ class Scoreboard:
             for name in PLAYERS:
                 try:
                     raw = self.load(name,tick)
+                    if self.log:
+                        if not self.live:
+                            self.log.observation(self.round.number,raw)
+                        if name in self.outages:
+                            self.log.add(self.round.number,raw['game_date'],name,'sinal_restaurado',{})
+                            self.outages.remove(name)
                     if role == 'publico':
                         allowed = PUBLIC.difference(raw['private'])
                         rows.append({k:raw[k] for k in allowed})
                     else:
                         rows.append({k:v for k,v in raw.items() if k!='private'})
                 except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
+                    if self.log and name not in self.outages:
+                        self.log.add(self.round.number,None,name,'sem_dados',{})
+                        self.outages.add(name)
                     rows.append(None)
             result = dict(demo=not self.live, role=role, rows=rows)
             if role=='juiz':
                 if self.network or not self.live:
                     result['round'] = self.round.view()
                 result['network'] = self.network
+                if self.log:
+                    self.observed_date = rows[0]['game_date'] if all(rows) and rows[0]['game_date']==rows[1]['game_date'] else None
+                    result['journal'] = self.log.status()
+                    result['journal']['number'] = self.round.number
                 if all(rows) and rows[0]['game_date']==rows[1]['game_date']:
                     event = [rows[0]['game_date'],*[r['renown_earned'] for r in rows]]
                     if not self.history or event != self.history[0]:
@@ -136,6 +162,8 @@ class Scoreboard:
                 a,b = self.snapshot('juiz')['rows']
                 sync = a and b and a['game_date']==b['game_date']
                 r.command(data['action'], data['number'], sync, a['game_date'] if sync else None)
+                if self.log and data['action']=='iniciar':
+                    self.log.add(r.number,r.date,'mesa','estado_inicial',{'rows':[a,b]})
                 return r.view()
             if not self.network:
                 raise ValueError
@@ -161,7 +189,7 @@ class View(BaseHTTPRequestHandler):
 
     def do_POST(self):
         token=self.headers.get('X-Viewer','').encode()
-        if self.path=='/comando':
+        if self.path in ('/comando','/nota'):
             keys={'juiz':KEYS['juiz']}
         elif self.path=='/agente':
             keys=AGENTS
@@ -176,8 +204,21 @@ class View(BaseHTTPRequestHandler):
                 raise ValueError
             self.connection.settimeout(5)
             data=json.loads(self.rfile.read(size))
-            result=board.post(role,data)
+            if self.path=='/nota':
+                if not board.log:
+                    raise ValueError
+                with board.lock:
+                    board.log.note(data,board.round.number,board.observed_date)
+                    result=board.log.status()
+            else:
+                result=board.post(role,data)
+        except sqlite3.Error:
+            return self.send_error(503)
         except (OSError,ValueError,KeyError,TypeError,OverflowError,RecursionError,AttributeError):
+            if board.log:
+                with board.lock:
+                    board.log.add(board.round.number,board.round.date,role,'envio_recusado',
+                                  {'endpoint':self.path})
             return self.send_error(409)
         self.reply(json.dumps(result).encode(),'application/json')
 
@@ -185,6 +226,13 @@ class View(BaseHTTPRequestHandler):
         if self.path=='/':
             body=(ROOT/'index.html').read_bytes()
             mime='text/html'
+        elif self.path in ('/pesquisa.csv','/privado.json'):
+            if not board.log or not secrets.compare_digest(
+                    self.headers.get('X-Viewer','').encode(),KEYS['juiz'].encode()):
+                return self.send_error(403)
+            with board.lock:
+                body=board.log.export(self.path=='/privado.json')
+            mime='text/csv' if self.path.endswith('.csv') else 'application/json'
         elif self.path=='/placar':
             token=self.headers.get('X-Viewer','').encode()
             role=next((k for k,v in KEYS.items() if secrets.compare_digest(token,v.encode())),None)
@@ -215,6 +263,20 @@ if __name__=='__main__':
         print(i+1,ip)
     ip=ips[0] if len(ips)==1 else ips[int(input('Numero do IP da rede local: '))-1]
     server=ThreadingHTTPServer((ip,8765),View)
+    board.track(Path.home()/'CrownOfMachines'/'registros')
+    print('Arquivo privado:',board.log.path)
+    stop_recording=threading.Event()
+
+    def collect():
+        # Continua observando a mesa quando o celular apaga a tela.
+        while not stop_recording.wait(2):
+            try:
+                board.snapshot('juiz')
+            except sqlite3.Error as error:
+                print('Falha ao gravar o diario. Pause a partida e verifique o disco.',error)
+
+    watcher=threading.Thread(target=collect,daemon=True)
+    watcher.start()
     if NETWORK:
         print('MESA EM REDE - um codigo por participante')
         for name, key in AGENTS.items():
@@ -231,4 +293,10 @@ if __name__=='__main__':
     except KeyboardInterrupt:
         pass
     finally:
+        stop_recording.set()
+        watcher.join()
         server.server_close()
+        with board.lock:
+            if board.round.phase in ('Análise','Prontos','Execução'):
+                board.round.end('Interrompida','Servidor encerrado')
+            board.log.add(board.round.number,board.observed_date,'mesa','sessao_encerrada',{})

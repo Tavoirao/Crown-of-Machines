@@ -26,6 +26,7 @@ class Round:
     # O servidor serializa estas operações com o lock do placar.
     def __init__(self, demo=False, clock=time.monotonic):
         self.demo, self.clock = demo, clock
+        self.log = None
         self.plans = {}
         self.date = None
         self.number = 0
@@ -38,7 +39,11 @@ class Round:
     def online(self, player):
         return self.demo or self.clock()-self.seen.get(player,float('-inf')) < 9
 
-    def record(self, who, note):
+    def record(self, who, note, kind):
+        if self.log:
+            self.log.add(self.number,self.date,who.lower(),kind,
+                         dict(note=note,phase=self.phase,plans=self.plans,
+                              elapsed=int(self.clock()-self.started)))
         self.events.appendleft([self.number,who,note])
 
     def end(self, phase, reason):
@@ -48,7 +53,7 @@ class Round:
                 if plan['status']!='reported':
                     plan['status']='cancelled'
         self.phase = phase
-        self.record('Mesa',reason)
+        self.record('Mesa',reason,'interrupcao' if phase=='Interrompida' else 'conclusao')
         self.status = dict.fromkeys(PLAYERS,phase)
 
     def update(self):
@@ -88,14 +93,14 @@ class Round:
             self.started=self.since=self.clock()
             self.phase='Análise'
             self.status=dict.fromkeys(PLAYERS,'Analisando')
-            self.record('Mesa','Análise solicitada')
+            self.record('Mesa','Análise solicitada','inicio')
         elif action=='liberar' and self.phase=='Prontos':
             self.since=self.clock()
             for plan in self.plans.values():
                 plan['status']='authorized'
             self.phase='Execução'
             self.status=dict.fromkeys(PLAYERS,'Executando')
-            self.record('Mesa','Execução autorizada pelo juiz')
+            self.record('Mesa','Execução autorizada pelo juiz','autorizacao')
         else:
             raise ValueError
 
@@ -105,13 +110,13 @@ class Round:
         if action=='pronto' and self.status[name]=='Analisando':
             self.plans[name]=proposal(name,self.number,self.date,text,{} if fields is None else fields)
             self.status[name]='Pronto'
-            self.record(name,'Plano · '+text.strip())
+            self.record(name,'Plano · '+text.strip(),'plano')
             if all(v=='Pronto' for v in self.status.values()):
                 self.phase='Prontos'
         elif action=='feito' and self.status[name]=='Executando':
             self.plans[name].update(status='reported',result=text.strip())
             self.status[name]='Concluído'
-            self.record(name,'Resultado · '+text.strip())
+            self.record(name,'Resultado · '+text.strip(),'resultado_declarado')
             if all(v=='Concluído' for v in self.status.values()):
                 self.end('Finalizada','Ambos concluíram')
         else:

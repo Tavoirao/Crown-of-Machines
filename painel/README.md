@@ -1,6 +1,20 @@
-# Crown of Machines · Painel 0.4
+# Crown of Machines · Painel 0.5
 
 Placar móvel de Guilherme (Connacht) e Ronan (Munster). Acesso pelo navegador, sem dependências externas. O painel exibe dados e não envia comandos ao CK3.
+
+## Diário da pesquisa
+
+Na versão 0.5, cada abertura do servidor inicia uma sessão. O arquivo SQLite fica fora do repositório, em `%USERPROFILE%\CrownOfMachines\registros` no Windows. Há arquivos separados para demo, local e rede. Preserve essa pasta e seus backups em privado. Encerre o painel antes de copiar o banco.
+
+1. Use o link JUIZ. Abra **Diário da pesquisa**. Em **Configuração e regras**, classifique a origem e registre versões, condições, participantes e critérios de vitória antes da primeira rodada. Demo é sempre simulação. Em Mesa e Partida os eventos anteriores à classificação permanecem como indefinidos. Reinicie o servidor ao trocar de origem. Não use dados fictícios em sessões reais.
+2. Durante o jogo registre as mensagens externas e as verificações. As notas recebem a hora do servidor, a última rodada e a última data comum observada. Se descreverem outro instante, informe no texto. Não cole chaves, links do juiz ou dados pessoais.
+3. Baixe **CSV para revisão** e **JSON privado**. Cada arquivo cobre todas as sessões do modo atual neste PC, inclusive testes anteriores. Confira sessão e origem antes de analisar. A sessão no CSV é numerada em ordem de abertura. Relacione os dois formatos pelo id do evento dentro do mesmo modo.
+4. O CSV contém categorias, ator, rodada, data do jogo, tempo de rodada e, quando públicos, condados e renome estimado. Omite texto livre, horário UTC, identificador original da sessão e planos. Ainda pode revelar a sequência de decisões. Revise antes de compartilhar. O JSON contém dados privados e horários UTC.
+5. A numeração prossegue por modo após reinício. Uma sessão sem encerramento ou uma rodada sem desfecho deve ser revisada pelo juiz. Reiniciar não reexecuta ações e não restaura o save do CK3.
+
+A coleta funciona enquanto o servidor estiver aberto. Em rede, registra cada atualização válida recebida e diferente da anterior. Em arquivos locais e demonstração, consulta a cada dois segundos e pode perder mudanças intermediárias. Também registra eventos de rodada, notas e requisições autenticadas rejeitadas por conflito. Não captura conversas externas, voz, tela, raciocínio interno ou eventos que nunca chegaram à mesa. Não é um registro inviolável.
+
+Veja o [protocolo de pesquisa](../pesquisa/PROTOCOLO.md).
 
 ## Abrir no celular
 
@@ -23,7 +37,7 @@ Em Demo.bat escolha o link JUIZ e toque em **Iniciar análise**. Dois participan
 
 3. Abra **Participante.bat** em cada PC, cole o código daquele jogador e pressione Enter no caminho para usar o arquivo padrão. Também é possível informar o caminho absoluto do JSON completo gerado pelo leitor. O cliente envia o último registro disponível a cada 2 segundos. O estado conectado indica comunicação com o cliente, sem garantir que o CK3 avançou. O juiz deve conferir as datas. Se os dados simulados estiverem em meses diferentes, avance só o leitor atrasado até igualar as datas.
 4. Com datas iguais e os dois conectados, inicie a análise pelo celular. Cada operador digita uma linha de plano no seu terminal. O juiz libera a execução. Cada operador digita uma linha de resultado após agir. As mensagens aceitam até 300 caracteres. A visão pública não recebe planos ou resultados.
-5. Se um participante perder contato por 9 segundos, o servidor cancela a rodada na próxima consulta. Em caso de falha ou interrupção, pare manualmente e confira o CK3. Ctrl+C encerra cada programa. O histórico de 40 eventos da mesa permanece só na memória até o servidor encerrar.
+5. Se um participante perder contato por 9 segundos, o servidor cancela a rodada na próxima consulta. Em caso de falha ou interrupção, pare manualmente e confira o CK3. Ctrl+C encerra cada programa. A lista rápida mostra até 40 eventos. O diário persiste após o encerramento.
 
 O modo de rede usa confirmações manuais. Não há integração com APIs dos modelos nem cliques automáticos nesta versão. O protocolo de telemetria continua em 0.2. Os canais de cada jogador só aceitam seus registros e retornam seu próprio estado. Não dê acesso dos agentes aos terminais do servidor, arquivos privados ou ao link JUIZ.
 

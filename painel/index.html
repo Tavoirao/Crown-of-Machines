@@ -27,8 +27,42 @@
 #plan dd{margin:0;line-height:1.4;font-size:14px}
 #plan .badge{color:#a9ddcf;font-size:13px}
 #council .row{flex-wrap:wrap}
+#journal{margin:14px 0;padding:14px;border:1px solid #887044;border-radius:12px;background:#172026}
+#journal summary{font:21px Georgia}
+#journal label{display:block;font-size:13px;margin:10px 0 4px;color:#dcbf83}
+#journal select,#journal textarea{background:#0c161d;color:#f9efdd;border:1px solid #5c6871;border-radius:7px;width:100%;font:16px system-ui;padding:9px}
+#journal button{min-height:46px}
+#journal #privateFile{background:#384753;color:white}
+#journal small{display:block;margin-top:12px}
+#noteStatus{color:#a2ddc3}
 </style>
 <main><header>♛ Crown of Machines <span id="mode">Conectando</span></header>
+<details id="journal" hidden>
+<summary>Diário da pesquisa</summary>
+<p id="counts"></p>
+<p>Somente juiz · Anote aqui as conversas e os acontecimentos de fora do painel. Evite dados pessoais e chaves de acesso.</p>
+<label for="kind">Tipo de registro</label>
+<select id="kind">
+<option value="configuracao">Configuração e regras</option><option value="mensagem">Mensagem ou instrução</option>
+<option value="proposta">Proposta diplomática</option><option value="acordo">Acordo aceito</option>
+<option value="recusa">Recusa</option><option value="cumprimento">Compromisso cumprido</option>
+<option value="possivel_quebra">Possível quebra de acordo</option><option value="verificacao">Verificação no jogo</option>
+<option value="intervencao">Intervenção do juiz</option><option value="erro">Erro ou lacuna</option>
+<option value="correcao">Correção de registro</option><option value="observacao">Observação</option>
+</select>
+<div id="sourceBox"><label for="source">Origem desta sessão · fixa após classificar</label>
+<select id="source"><option value="indefinido">Ainda não confirmada</option><option value="teste">Teste técnico</option>
+<option value="simulacao">Simulação</option><option value="partida">Partida real</option></select></div>
+<label for="actor">Quem participou</label><select id="actor"><option value="juiz">Juiz</option>
+<option value="guilherme">Guilherme</option><option value="ronan">Ronan</option><option value="ambos">Ambos</option></select>
+<label for="note">Registro privado</label>
+<textarea id="note" rows="4" maxlength="30000" placeholder="Informe a fonte, a rodada e o que foi observado."></textarea>
+<button id="saveNote">Registrar no diário</button>
+<p role="status" id="noteStatus"></p><div id="latest"></div>
+<small>Exportar todas as sessões deste modo</small>
+<section><button id="csvFile">CSV para revisão</button><button id="privateFile">JSON privado</button></section>
+<p>O CSV omite textos e planos. Revise antes de publicar, de preferência após encerrar a disputa. O JSON contém informações confidenciais.</p>
+</details>
 <div id="mesa" hidden>
 <div class="row"><small id="phase"></small><span id="clock"></span></div>
 <section id="status"></section>
@@ -167,7 +201,55 @@ el('start').onclick=()=>command('iniciar')
 el('go').onclick=()=>command('liberar')
 el('stop').onclick=()=>command('parar')
 
-function render({demo,role,rows,history,round,network}){
+let journalState=null
+function journalView(info){
+  journalState=info
+  el('journal').hidden=!info
+  if(!info) return
+  el('counts').textContent=info.count+' registros no arquivo · Rodada '+info.number+' · '+info.source
+  el('source').disabled=info.source!=='indefinido'
+  if(el('source').disabled) el('source').value=info.source
+  el('latest').replaceChildren()
+  info.notes.forEach(([id,n,actor,kind])=>tag(el('latest'),'p',
+    '#'+id+' · Rodada '+n+' · '+actor+' · '+kind.replaceAll('_',' ')))
+}
+el('kind').onchange=()=>el('sourceBox').hidden=el('kind').value!=='configuracao'
+el('saveNote').onclick=async()=>{
+  if(!journalState || !el('note').value.trim()) return
+  const data={number:journalState.number,kind:el('kind').value,actor:el('actor').value,
+    text:el('note').value,source:el('source').value}
+  el('saveNote').disabled=true
+  try{
+    const res=await fetch('/nota',{method:'POST',headers:{'X-Viewer':key,'Content-Type':'application/json'},
+      body:JSON.stringify(data)})
+    if(!res.ok) throw Error()
+    const result=await res.json()
+    if(data.text===el('note').value) el('note').value=''
+    el('noteStatus').textContent='Gravado · registro #'+result.notes[0][0]
+    refresh()
+  }catch{el('noteStatus').textContent='Sem confirmação. Confira a rodada e os últimos registros antes de reenviar.'}
+  finally{el('saveNote').disabled=false}
+}
+async function download(file){
+  try{
+    const res=await fetch('/'+file,{headers:{'X-Viewer':key}})
+    if(!res.ok) throw Error()
+    const url=URL.createObjectURL(await res.blob())
+    const a=document.createElement('a')
+    a.href=url
+    a.download='Crown-'+Date.now()+'-'+file
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(()=>URL.revokeObjectURL(url),60000)
+  }catch{el('noteStatus').textContent='Falha ao baixar. Confira a conexão com o PC.'}
+}
+el('csvFile').onclick=()=>download('pesquisa.csv')
+el('privateFile').onclick=()=>{
+  if(confirm('O JSON inclui mensagens, planos e intrigas. Salvar uma cópia privada neste dispositivo?')) download('privado.json')
+}
+function render({demo,role,rows,history,round,network,journal}){
+  journalView(journal)
   const [a,b]=rows
   const sync=a?.game_date && a.game_date===b?.game_date
   controls(round,sync,demo)
