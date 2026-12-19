@@ -1,4 +1,4 @@
-# Crown of Machines · Ponte 0.1 para Chrome
+# Crown of Machines · Ponte 0.1.1 para Chrome
 
 Extensão experimental para repasse manual entre os chats originais na mesma janela do Chrome. Funciona com as salas manuais do painel 0.8. Não precisa de API, terminal de IA ou CK3.
 
@@ -17,3 +17,5 @@ A extensão usa activeTab ao clicar no ícone e guarda identificadores e caminho
 Se uma sala for recarregada, clique novamente no ícone nessa aba. Se o servidor for reiniciado, abra os links novos e vincule de novo. Se o diário não confirmar o registro, confira pelo celular antes de repetir. Desvincular não apaga o diário. Feche o painel lateral para encerrar o uso. A Ponte não monitora a presença do celular no modo manual.
 
 Teste de integração com Python 3.10+ e Node 20+ opcional para desenvolvimento: `python ponte_chrome/teste.py`. O teste usa o servidor do painel e simula a localização das abas. A interface do Chrome requer validação manual.
+
+Na versão 0.1.1 a Ponte tenta abrir o destino mesmo se a cópia falhar. Use **Reabrir** para repetir apenas a cópia e a troca de aba da última mensagem registrada nesta abertura da Ponte. Se aparecer uma caixa com o texto selecionado, use Ctrl+C. Teste local de abas simuladas com Node dentro desta pasta: `node teste_abas.cjs`.

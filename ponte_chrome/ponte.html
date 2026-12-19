@@ -23,6 +23,8 @@ button{cursor:pointer}button:disabled{opacity:.5;cursor:default}
 <p>O juiz e as duas salas poderão ler. O diário guarda a mensagem. Confira o texto antes de registrar.</p>
 <button id="send" disabled>Registrar e abrir destino</button>
 <p id="status" role="status"></p>
+<button id="retry" style="display:none">Reabrir destino</button>
+<textarea id="manual" style="display:none" readonly rows="4" aria-label="Última mensagem registrada"></textarea>
 <button id="copy" hidden style="display:none">Copiar novamente</button>
 <button id="reset">Desvincular abas e limpar rascunho</button>
 <p>O envio ao outro chat é manual. Confira a conversa, cole e pressione Enter. Nunca cole chaves ou links do painel.</p>
