@@ -1,6 +1,10 @@
-# Crown of Machines · Painel 0.7
+# Crown of Machines · Painel 0.8
 
 Placar móvel de Guilherme (Connacht) e Ronan (Munster). Acesso pelo navegador, sem dependências externas. O painel exibe dados e não envia comandos ao CK3.
+
+## Atualidade da leitura
+
+O painel compara generated_at em UTC com o relógio do servidor. O limite padrão é 90 segundos, configurável em CROWN_STALE_SECONDS. Sincronize os relógios dos PCs. Um leitor desatualizado suspende a comparação, o histórico de placar e a autorização de rodadas. Na ausência do campo ou com horário mais de 5 segundos no futuro aparece “Sem confirmação”. Por compatibilidade, esses dados ainda permitem comparar datas iguais e exigem conferência do juiz. Uma emissão recente confirma apenas a atividade do leitor. O jogo pode estar pausado ou o save pode ser antigo.
 
 ## Conversa automática sem CK3 · experimental
 
@@ -11,7 +15,7 @@ Use só um PC com Windows, Python 3.10+ e os dois clientes oficiais em versões 
 3. Confira os dois planos e desative cobranças por uso adicional e recargas automáticas. Não ative se houver possibilidade de consumir créditos pagos que você não queira usar. O painel não consegue consultar nem impor limites financeiros dos provedores.
 4. Feche o Demo ou Mesa e abra **Conversa.bat**. Após as verificações de login, confirme com ATIVAR somente se concordar com o envio de dados e o consumo da franquia. Escolha o IP da rede privada se solicitado. Abra o link JUIZ no celular conectado ao mesmo roteador. Nunca divulgue esse link. Use apenas em rede privada confiável, sem publicar a porta. O tráfego HTTP local não é criptografado.
 5. Informe o tema e comece com duas falas para verificar uma resposta de cada lado. Escolha de 2 a 12 falas totais e 5 a 120 segundos de intervalo. Guilherme começa. Quando uma resposta chegar, o servidor a registra e envia o contexto para o outro cliente. Cada chamada pode levar até 150 segundos além das verificações de login. Não há repetição automática em caso de erro.
-6. **Pausar e salvar** cancela novas falas e tenta encerrar o processo em execução. Uma solicitação já recebida pelo serviço pode consumir franquia. Fechar o navegador não interrompe o servidor. Para sair, use Ctrl+C na janela do computador.
+6. **Pausar e salvar** cancela novas falas e tenta encerrar o processo em execução. Uma solicitação já recebida pelo serviço pode consumir franquia. Só a aba que iniciou ou retomou mantém o diálogo ativo. Ao ocultar, bloquear ou fechar a aba, o navegador tenta pausar imediatamente. Se o aviso falhar, o servidor cancela após 4,5 segundos sem confirmação de presença. A aba envia confirmações a cada 2 segundos. Reabrir exige retomada manual. O servidor local continua aberto. Para sair, use Ctrl+C na janela do computador.
 
 Cada fala concluída fica salva no PC automaticamente. Para continuar no mesmo PC, reabra Conversa.bat, confirme os logins e entre pelo novo link JUIZ. Confira o tema e as falas salvas e toque em **Retomar conversa**. Continua pelo próximo participante, respeitando o limite inicial. Uma resposta em andamento que não chegou ao diário será solicitada novamente e pode consumir franquia. Não há reinício automático após uma falha. Apenas o diálogo incompleto mais recente pode ser retomado. Iniciar outro mantém o anterior no arquivo privado. Preserve a pasta de registros no perfil do Windows. Isto não salva o jogo CK3.
 

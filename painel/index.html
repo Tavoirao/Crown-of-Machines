@@ -312,6 +312,19 @@ function showTalk(data){
   }
   el('link').textContent='● Painel conectado'
 }
+let talkOwner=null
+function presence(hidden){
+  if(!talkOwner) return
+  const owner=talkOwner
+  if(hidden) talkOwner=null
+  fetch('/dialogo',{method:'POST',keepalive:hidden,headers:{'X-Viewer':key,'Content-Type':'application/json'},
+    body:JSON.stringify({action:hidden?'ocultar':'presenca',owner})}).then(res=>{
+      if(!res.ok && owner===talkOwner) talkOwner=null
+    }).catch(()=>{})
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden) presence(true)})
+window.addEventListener('pagehide',()=>presence(true))
+setInterval(()=>{if(!document.hidden) presence(false)},2000)
 async function talk(action){
   const data={action}
   if(action==='retomar'){
@@ -327,28 +340,40 @@ async function talk(action){
     }
     el('startTalk').disabled=true
   }
+  if(action!=='parar'){
+    if(document.hidden) return
+    talkOwner=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('')
+    data.owner=talkOwner
+  }else talkOwner=null
   el('talkerror').textContent=''
   try{
     const res=await fetch('/dialogo',{method:'POST',headers:{'X-Viewer':key,'Content-Type':'application/json'},body:JSON.stringify(data)})
     if(!res.ok) throw Error()
-    showTalk(await res.json())
+    const reply=await res.json()
+    if(!reply.active) talkOwner=null
+    showTalk(reply)
   }catch{el('talkerror').textContent='Comando sem confirmação. Confira o PC antes de tentar de novo.'}
 }
 el('resumeTalk').onclick=()=>talk('retomar')
 el('startTalk').onclick=()=>talk('iniciar')
 el('haltTalk').onclick=()=>talk('parar')
-function render({demo,role,rows,history,round,network,journal,dialogue}){
+function render({demo,role,rows,history,round,network,journal,dialogue,freshness=[]}){
   journalView(journal)
   if(role==='juiz' && journal) connectRoom()
-  if(dialogue) return showTalk(dialogue)
+  if(dialogue){
+    return showTalk(dialogue)
+  }
   const [a,b]=rows
-  const sync=a?.game_date && a.game_date===b?.game_date
+  const sync=!freshness.includes("Desatualizado") && a?.game_date && a.game_date===b?.game_date
   controls(round,sync,demo)
   el('mode').textContent=(demo?'Simulação':network?'Rede':'Arquivos')+' · '+(role==='juiz'?'Juiz':'Público')
   el('cards').replaceChildren()
-  rows.forEach(card)
+  rows.forEach((row,i)=>{
+    card(row,i)
+    if(!demo) tag(el('cards').lastElementChild,'small',freshness[i] || 'Sem confirmação')
+  })
   el('date').textContent=sync ? new Date(a.game_date+'T12:00:00').toLocaleDateString('pt-BR',
-    {day:'numeric',month:'long',year:'numeric'}) : 'Aguardando sincronia'
+    {day:'numeric',month:'long',year:'numeric'}) : freshness.includes('Desatualizado') ? 'Leitura desatualizada' : 'Aguardando sincronia'
   el('bar').value=sync ? (Date.parse(a.game_date)-Date.parse('1066-09-15'))/
     (Date.parse('1120-01-01')-Date.parse('1066-09-15')) : 0
   el('verdict').textContent=verdict(a,b,sync)

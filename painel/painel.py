@@ -28,6 +28,15 @@ FLAGS = {'alive','has_heir','game_over','at_war'}
 TEXTS = {'ruler_name','primary_title'}
 
 
+def freshness(row, timeout):
+    if not row or not row.get('generated_at'):
+        return 'Sem confirmação'
+    age=time.time()-datetime.datetime.fromisoformat(row['generated_at']).timestamp()
+    if age < -5:
+        return 'Sem confirmação'
+    return 'Desatualizado' if age > timeout else 'Atualizado'
+
+
 def validate(raw, player):
     if (not isinstance(raw, dict) or raw.get('match_id') != MATCH
             or raw.get('schema_version', '0.2') != '0.2' or raw.get('player') != player):
@@ -42,6 +51,14 @@ def validate(raw, player):
     if datetime.date.fromisoformat(date).isoformat() != date:
         raise ValueError('Data inválida')
     row = dict(player=player, sequence=seq, game_date=date, private=private)
+    stamp=raw.get('generated_at')
+    if stamp is not None:
+        if not isinstance(stamp,str) or not stamp.endswith(('Z','+00:00')):
+            raise ValueError('Horário UTC inválido')
+        dt=datetime.datetime.fromisoformat(stamp.removesuffix('Z')+('+00:00' if stamp.endswith('Z') else ''))
+        if dt.utcoffset()!=datetime.timedelta(0) or 'T' not in stamp:
+            raise ValueError('Horário UTC inválido')
+        row['generated_at']=dt.isoformat()
     for k in NUMBERS | FLAGS | TEXTS:
         v = raw.get(k)
         if v is not None:
@@ -78,6 +95,7 @@ class Scoreboard:
         self.folder, self.live = folder, live
         self.lock = threading.RLock()
         self.network = network
+        self.timeout=max(1,int(os.environ.get('CROWN_STALE_SECONDS','90')))
         self.round = Round(demo=not live)
         self.dialogue = None
         self.log = None
@@ -125,6 +143,7 @@ class Scoreboard:
                 return dict(role=role,journal=info,dialogue=self.dialogue.view())
             tick = int(time.monotonic()-self.start)//4 % 30
             rows = []
+            states=[]
             for name in PLAYERS:
                 try:
                     raw = self.load(name,tick)
@@ -134,6 +153,7 @@ class Scoreboard:
                         if name in self.outages:
                             self.log.add(self.round.number,raw['game_date'],name,'sinal_restaurado',{})
                             self.outages.remove(name)
+                    states.append(freshness(raw,self.timeout) if self.live else 'Simulação')
                     if role == 'publico':
                         allowed = PUBLIC.difference(raw['private'])
                         rows.append({k:raw[k] for k in allowed})
@@ -143,17 +163,19 @@ class Scoreboard:
                     if self.log and name not in self.outages:
                         self.log.add(self.round.number,None,name,'sem_dados',{})
                         self.outages.add(name)
+                    states.append("Sem confirmação")
                     rows.append(None)
-            result = dict(demo=not self.live, role=role, rows=rows)
+            result = dict(demo=not self.live, role=role, rows=rows, freshness=states)
+            usable=all(rows) and 'Desatualizado' not in states
             if role=='juiz':
                 if self.network or not self.live:
                     result['round'] = self.round.view()
                 result['network'] = self.network
                 if self.log:
-                    self.observed_date = rows[0]['game_date'] if all(rows) and rows[0]['game_date']==rows[1]['game_date'] else None
+                    self.observed_date = rows[0]['game_date'] if usable and rows[0]['game_date']==rows[1]['game_date'] else None
                     result['journal'] = self.log.status()
                     result['journal']['number'] = self.round.number
-                if all(rows) and rows[0]['game_date']==rows[1]['game_date']:
+                if usable and rows[0]['game_date']==rows[1]['game_date']:
                     event = [rows[0]['game_date'],*[r['renown_earned'] for r in rows]]
                     if not self.history or event != self.history[0]:
                         self.history.appendleft(event)
@@ -167,8 +189,9 @@ class Scoreboard:
             if role=='juiz':
                 if self.live and not self.network:
                     raise ValueError
-                a,b = self.snapshot('juiz')['rows']
-                sync = a and b and a['game_date']==b['game_date']
+                snapshot = self.snapshot('juiz')
+                a,b = snapshot['rows']
+                sync = 'Desatualizado' not in snapshot['freshness'] and a and b and a['game_date']==b['game_date']
                 r.command(data['action'], data['number'], sync, a['game_date'] if sync else None)
                 if self.log and data['action']=='iniciar':
                     self.log.add(r.number,r.date,'mesa','estado_inicial',{'rows':[a,b]})

@@ -109,6 +109,19 @@ class Dialogue:
         self.thread=None
         self.status='Pronta'
         self.count=self.limit=0
+        self.owner=None
+        self.timeout=4.5
+
+    def expired(self):
+        if time.monotonic() >= self.deadline:
+            self.cancel.set()
+        return self.cancel.is_set()
+
+    def monitor(self,cancel):
+        while not cancel.wait(.25):
+            with self.board.lock:
+                if cancel is not self.cancel or not self.thread.is_alive() or self.expired():
+                    return
 
     def view(self):
         active=self.thread is not None and self.thread.is_alive()
@@ -121,6 +134,15 @@ class Dialogue:
 
     def command(self,data):
         with self.board.lock:
+            owner=data.get('owner')
+            if data.get('action') in ('presenca','ocultar'):
+                if owner!=self.owner or not self.view()['active'] or self.expired():
+                    raise ValueError
+                if data['action']=='ocultar':
+                    self.cancel.set()
+                else:
+                    self.deadline=time.monotonic()+self.timeout
+                return self.view()
             if data.get('action')=='parar':
                 if self.view()['active']:
                     self.cancel.set()
@@ -128,6 +150,8 @@ class Dialogue:
                 return self.view()
             state=self.view()
             if state['active'] or data.get('action') not in ('iniciar','retomar'):
+                raise ValueError
+            if not isinstance(owner,str) or not 16<=len(owner)<=64:
                 raise ValueError
             resume=data['action']=='retomar'
             saved=state['saved']
@@ -147,9 +171,12 @@ class Dialogue:
             else:
                 self.record('dialogo_inicio',dict(topic=topic,limit=limit,delay=delay,
                                                    clients=['codex','claude'],context=6))
+            self.owner=owner
+            self.deadline=time.monotonic()+self.timeout
             self.status='Iniciando'
             self.thread=threading.Thread(target=self.loop,args=(topic,delay,history),daemon=True)
             self.thread.start()
+            threading.Thread(target=self.monitor,args=(self.cancel,),daemon=True).start()
             return self.view()
 
     def loop(self,topic,delay,history):
@@ -162,13 +189,13 @@ class Dialogue:
                     break
                 name=NAMES[i%2]
                 with self.board.lock:
-                    if self.cancel.is_set():
+                    if self.expired():
                         break
                     self.status=name.title()+' está respondendo'
                 prompt=build_prompt(name,topic,history)
                 text=self.respond(self.paths,name,prompt,self.cancel)
                 with self.board.lock:
-                    if self.cancel.is_set():
+                    if self.expired():
                         break
                     if text=='[FIM]':
                         finished=True
@@ -186,7 +213,7 @@ class Dialogue:
             reason='Falha na integração. Confira a instalação e os logins.'
         finally:
             with self.board.lock:
-                self.status='Interrompida pelo juiz' if self.cancel.is_set() else reason
+                self.status='Pausada pelo juiz ou por perda de presença' if self.cancel.is_set() else reason
                 self.record('dialogo_fim',dict(reason=self.status,count=self.count,complete=finished or self.count>=self.limit))
 
 

@@ -22,9 +22,10 @@ class DialogTest(unittest.TestCase):
             self.calls.append((name,prompt))
             return name+' resposta'
         self.talk=self.board.dialogue=d.Dialogue(self.board,[],respond)
+        self.talk.timeout=10
         self.board.track(self.folder)
         self.addCleanup(self.board.log.db.close)
-        self.start=dict(action='iniciar',topic='Uma aliança?',limit=2,delay=5)
+        self.start=dict(action='iniciar',owner='0123456789abcdef',topic='Uma aliança?',limit=2,delay=5)
 
     def test_alternate(self):
         self.board.log.add(0,None,'juiz','observacao',{'text':'NAO ENVIAR'})
@@ -37,6 +38,21 @@ class DialogTest(unittest.TestCase):
         self.assertEqual(len(self.board.log.chat(0)),2)
         self.assertNotIn('resposta',self.board.log.export(False).decode())
         self.assertIn('resposta',self.board.log.export(True).decode())
+
+    def test_presence(self):
+        self.talk.respond=lambda a,b,c,event: event.wait(3) and 'atrasada'
+        self.talk.command(self.start)
+        with self.assertRaises(ValueError):
+            self.talk.command(dict(action='presenca',owner='outra'))
+        self.talk.command(dict(action='presenca',owner=self.start['owner']))
+        self.talk.deadline=0
+        self.talk.thread.join(2)
+        self.assertFalse(self.talk.view()['active'])
+        self.assertFalse(self.board.log.chat(0))
+        self.talk.command(self.start)
+        self.talk.command(dict(action='ocultar',owner=self.start['owner']))
+        self.talk.thread.join(1)
+        self.assertFalse(self.talk.view()['active'])
 
     def test_abort(self):
         self.talk.respond=lambda a,b,c,event: event.wait(3) and 'atrasada'
@@ -115,8 +131,8 @@ class DialogTest(unittest.TestCase):
         self.assertEqual(saved['limit'],2)
         self.assertEqual(saved['history'][0]['autor'],'guilherme')
         with self.assertRaises(ValueError):
-            b.dialogue.command(dict(action='retomar',id=saved['id'],count=0))
-        b.dialogue.command(dict(action='retomar',id=saved['id'],count=1))
+            b.dialogue.command(dict(action='retomar',owner='0123456789abcdef',id=saved['id'],count=0))
+        b.dialogue.command(dict(action='retomar',owner='0123456789abcdef',id=saved['id'],count=1))
         b.dialogue.thread.join(1)
         self.assertEqual([x[0] for x in self.calls],['guilherme','ronan'])
         self.assertIn('guilherme resposta',self.calls[1][1])
