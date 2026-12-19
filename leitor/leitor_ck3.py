@@ -136,7 +136,7 @@ def produce_sim(state, player):
     }
 
 
-# ---------------- modo SAVE (best-effort, precisa de save real) ----------------
+# ---------------- modo SAVE (le save em texto do CK3) ----------------
 def find_latest_save(save_dir):
     save_dir = os.path.expanduser(save_dir)
     saves = glob.glob(os.path.join(save_dir, "**", "*.ck3"), recursive=True)
@@ -163,18 +163,120 @@ def read_gamestate_text(path):
     return txt
 
 
+# ---- parser de blocos aninhados do save (texto Clausewitz/Jomini) ----
+def _block_after(s, br):
+    depth = 0
+    for i in range(br, len(s)):
+        c = s[i]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return s[br + 1:i]
+    return ""
+
+
+def _key_block(s, key, start=0):
+    if not s:
+        return None
+    m = re.search(r"(?m)^[ \t]*" + re.escape(key) + r"=\s*\{", s[start:])
+    if not m:
+        return None
+    return _block_after(s, start + m.end() - 1)
+
+
+def _num(s, pattern, cast=float):
+    m = re.search(pattern, s) if s else None
+    try:
+        return cast(m.group(1)) if m else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _round(x):
+    return int(round(x)) if isinstance(x, (int, float)) else None
+
+
 def parse_save(path):
-    """BEST-EFFORT. Hoje: DATA confiavel; resto null ate mapear contra save real."""
+    """Le um save do CK3 em TEXTO (nao-ironman, ou gerado com -debug_mode) e
+    extrai os campos do contrato v0.2. Save ironman (binario) nao e suportado."""
     data = {}
     txt = read_gamestate_text(path)
     if txt is None:
-        return data, "ironman/binario ou sem gamestate legivel"
-    m = re.search(r'\bdate=(\d{3,4})\.(\d{1,2})\.(\d{1,2})', txt)
+        return data, "save ironman/binario: rode o CK3 com -debug_mode pra gerar save em texto"
+
+    m = re.search(r"(?m)^date=(\d+)\.(\d+)\.(\d+)", txt)
     if m:
         y, mo, d = map(int, m.groups())
         data["game_date"] = f"{y:04d}-{mo:02d}-{d:02d}"
-    # VERIFICAR com save real (null por enquanto): played character, renome da
-    # dinastia, gold/prestige/piety, titulos/condados, heir, at_war, schemes.
+
+    mp = re.search(r"currently_played_characters=\{\s*(\d+)", txt)
+    if not mp:
+        return data, "nao achei o personagem do jogador (currently_played_characters)"
+    pid = mp.group(1)
+    data["ruler_id"] = int(pid)
+
+    living = _key_block(txt, "living")
+    cb = _key_block(living, pid)
+    if not cb:
+        return data, f"personagem {pid} nao encontrado em living (morto / game over?)"
+
+    mn = re.search(r'first_name="([^"]*)"', cb)
+    if mn:
+        data["ruler_name"] = mn.group(1)
+    data["alive"] = True
+    house = _num(cb, r"dynasty_house=(\d+)", int)
+
+    ad = _key_block(cb, "alive_data")
+    if ad:
+        data["gold"] = _round(_num(ad, r"gold=\{\s*value=([\d.]+)"))
+        pr = _key_block(ad, "prestige")
+        data["prestige"] = _round(_num(pr, r"currency=([\d.]+)"))
+        pi = _key_block(ad, "piety")
+        data["piety"] = _round(_num(pi, r"currency=([\d.]+)"))
+
+    ld = _key_block(cb, "landed_data")
+    if ld:
+        dm = re.search(r"domain=\{([^}]*)\}", ld)
+        domain = dm.group(1).split() if dm else []
+        data["has_heir"] = bool(re.search(r"succession=\{\s*\d+", ld))
+        outer = _key_block(txt, "landed_titles")
+        lt = _key_block(outer, "landed_titles") if outer else None
+        if lt and domain:
+            counties = 0
+            for idx, tid in enumerate(domain):
+                tb = _key_block(lt, tid)
+                k = re.search(r"\bkey=([A-Za-z]_[A-Za-z0-9_]+)", tb) if tb else None
+                key = k.group(1) if k else None
+                if idx == 0 and key:
+                    data["primary_title"] = key   # 1o do dominio = titulo primario
+                if key and key.startswith("c_"):
+                    counties += 1
+            data["counties"] = counties           # condados do dominio (demesne)
+
+    if house is not None:
+        dyns = _key_block(txt, "dynasties")
+        dh = _key_block(dyns, "dynasty_house") if dyns else None
+        hb = _key_block(dh, str(house)) if dh else None
+        dynid = _num(hb, r"\bdynasty=(\d+)", int)
+        if dynid is not None:
+            data["dynasty_id"] = dynid
+            inner = _key_block(dyns, "dynasties")
+            db = _key_block(inner, str(dynid)) if inner else None
+            dp = _key_block(db, "prestige")       # renome da dinastia fica em "prestige"
+            if dp:
+                cur = _num(dp, r"currency=([\d.-]+)")
+                acc = _num(dp, r"accumulated=([\d.-]+)")
+                data["renown_total"] = _round(cur)
+                data["renown_earned"] = _round(acc)   # EXATO: adquirido incl. gasto
+                if cur is not None and acc is not None:
+                    data["renown_spent"] = _round(acc - cur)
+
+    wars = _key_block(txt, "wars")
+    data["at_war"] = bool(wars and re.search(r"\b" + pid + r"\b", wars))
+    sch = _key_block(txt, "schemes")
+    data["active_schemes"] = len(re.findall(r"\bowner=" + pid + r"\b", sch)) if sch else 0
     return data, None
 
 
@@ -219,7 +321,9 @@ def build_record(args, state):
         else:
             data, note = {}, "nenhum save .ck3 encontrado em --save-dir"
     rec.update({k: v for k, v in data.items() if k in rec})
-    rec["renown_earned"], rec["renown_spent"] = update_renown(state, rec["renown_total"])
+    # sim nao traz renome acumulado -> estima por deltas; save traz o exato (accumulated)
+    if rec.get("renown_earned") is None:
+        rec["renown_earned"], rec["renown_spent"] = update_renown(state, rec["renown_total"])
     state["sequence"] = state.get("sequence", 0) + 1
     rec["sequence"] = state["sequence"]
     return rec, note

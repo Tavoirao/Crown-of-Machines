@@ -37,11 +37,13 @@ python3 leitor_ck3.py --player ronan --mode save \
   público/privado, UTF-8. O estado é separado por **partida/modo/jogador**
   (`state/<match>/<modo>/<player>.json`), então uma campanha de teste (sim)
   nunca contamina os acumulados da partida oficial (save).
-- **save**: plumbing pronto (acha o save mais recente, abre zip/gamestate) e
-  extrai a **data** com confiança. O resto (renome da dinastia, ouro/prestígio/
-  piedade, condados, herdeiro, guerra, tramas) sai **null** até mapear os campos
-  contra um save real. **Me manda um autosave de exemplo (.ck3) que eu fecho o
-  parser.** `null` = "não sei", nunca 0.
+- **save**: extrai os campos do v0.2 de um save em **texto** (jogo não-ironman,
+  ou gerado com `-debug_mode`): governante, dinastia, título primário, condados
+  (do domínio), ouro/prestígio/piedade, renome, herdeiro, guerra, tramas.
+  `renown_earned` vem do `accumulated` do renome da dinastia — valor **exato** do
+  adquirido (incl. gasto), não estimativa. Save **ironman** (binário) não é lido:
+  rode o CK3 com `-debug_mode`. Campo não lido = `null` ("não sei", nunca 0).
+  Testado contra o save real 1.21.2 (167 MB) em ~4 s.
 
 ## Os 3 pontos do Guilherme
 1. **Morte sem identificação.** O marcador do mod é anônimo de propósito; o
