@@ -17,6 +17,16 @@
 #events p{overflow-wrap:anywhere;border-top:1px solid #ffffff12;padding:8px 0}
 #mesa details{margin-top:12px}#message{color:#f8be96}
 #mesa p{font-size:12px}button{touch-action:manipulation}
+#council{border-top:1px solid #34434d;margin-top:14px;padding-top:12px}
+#council h2{font:23px Georgia;margin:0}
+#council button{color:#c9d1d3;background:transparent;border:1px solid #41515c}
+#council button[aria-pressed=true]{background:#23473f;border-color:#6da88e;color:#fff}
+#council #ronan[aria-pressed=true]{background:#5d3040;border-color:#bd7888}
+#plan{padding:10px 2px 0;overflow-wrap:anywhere}
+#plan dl{margin:0}#plan dt{color:#bea778;font-size:12px;margin:8px 0 2px}
+#plan dd{margin:0;line-height:1.4;font-size:14px}
+#plan .badge{color:#a9ddcf;font-size:13px}
+#council .row{flex-wrap:wrap}
 </style>
 <main><header>♛ Crown of Machines <span id="mode">Conectando</span></header>
 <div id="mesa" hidden>
@@ -25,6 +35,14 @@
 <section><button id="start">Iniciar análise</button><button id="go">Liberar execução</button></section>
 <button id="stop">Interromper rodada</button>
 <p id="help"></p><p id="message" role="alert"></p>
+<div id="council">
+<div class="row"><h2>Conselho de Guerra</h2><small>Privado · juiz</small></div>
+<section aria-label="Escolher jogador">
+<button id="guilherme" aria-pressed="true">Guilherme</button>
+<button id="ronan" aria-pressed="false">Ronan</button>
+</section>
+<div id="plan"></div>
+</div>
 <details><summary>Decisões e eventos do juiz</summary><div id="events"></div></details>
 </div><article><small>Irlanda · 1066 — 1120</small><h1 id="date">Disputa dinástica</h1><progress id="bar" max="1" value="0"></progress></article>
 <section id="cards"></section><div id="verdict"></div><p id="info"></p><div id="details"></div><button id="freeze" hidden>Pausar visualização</button>
@@ -77,7 +95,38 @@ function line(parent,items){
 }
 
 let version=0, sending=false
+let selected='guilherme', latestRound=null
+const players=['guilherme','ronan']
+function showPlan(){
+  const panel=el('plan')
+  panel.replaceChildren()
+  if(!latestRound) return
+  players.forEach(name=>el(name).setAttribute('aria-pressed',String(selected===name)))
+  const plan=latestRound.council[selected]
+  const index=players.indexOf(selected)
+  const label=latestRound.online[index]?latestRound.states[index]:'Desconectado'
+  tag(panel,'div',label+' · '+date(latestRound.date)).className='badge'
+  if(!plan){
+    const empty=!latestRound.number?'Inicie uma análise para receber os planos.':
+      latestRound.active?'Aguardando o plano de '+names[index]+'.':'Nenhum plano nesta rodada.'
+    tag(panel,'p',empty)
+    return
+  }
+  const stage={proposed:'Aguardando autorização',authorized:'Tentativa autorizada',
+    reported:'Resultado informado',cancelled:'Plano cancelado'}
+  const list=tag(panel,'dl','')
+  for(const [title,value] of [['Objetivo',plan.objective],['Postura',plan.stance],
+    ['Ação proposta',plan.action],['Intriga planejada',plan.scheme],
+    ['Autorização',stage[plan.status]],['Resultado declarado',plan.result]]){
+    tag(list,'dt',title)
+    tag(list,'dd',value || '—')
+  }
+}
+players.forEach(name=>el(name).onclick=()=>{selected=name;showPlan()})
+
 function controls(round,sync,demo){
+  latestRound=round
+  showPlan()
   el('mesa').hidden=!round
   if(!round) return
   version=round.number
@@ -171,6 +220,9 @@ async function refresh(){
     el('details').replaceChildren()
     el('start').disabled=el('go').disabled=true
     el('message').textContent='Conexão perdida. Verifique a mesa antes de continuar.'
+    latestRound=null
+    showPlan()
+    el('events').replaceChildren()
     el('date').textContent='Sem conexão'
     el('bar').value=0
     el('link').textContent='Desconectado'

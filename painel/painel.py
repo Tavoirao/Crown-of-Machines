@@ -135,17 +135,20 @@ class Scoreboard:
                     raise ValueError
                 a,b = self.snapshot('juiz')['rows']
                 sync = a and b and a['game_date']==b['game_date']
-                r.command(data['action'], data['number'], sync)
+                r.command(data['action'], data['number'], sync, a['game_date'] if sync else None)
                 return r.view()
             if not self.network:
                 raise ValueError
             r.update()
             self.accept(role,validate(data['telemetry'],role))
             r.seen[role]=r.clock()
+            if (r.phase in ('Análise','Prontos')
+                    and self.last[role]['game_date']!=r.date):
+                r.end('Interrompida','Data alterada antes da autorização. Refaça a análise.')
             if data.get('action'):
                 if data.get('number')!=r.number:
                     raise ValueError
-                r.report(role,data['action'],data['text'])
+                r.report(role,data['action'],data['text'],data.get('plan'))
             return dict(number=r.number,status=r.status[role])
 
 

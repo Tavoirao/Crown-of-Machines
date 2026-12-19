@@ -88,3 +88,33 @@ class TestMesa(unittest.TestCase):
         self.judge('liberar')
         self.t=13
         self.assertEqual(self.api()['round']['phase'],'Finalizada')
+
+    def test_conselho(self):
+        from participante import parse_plan
+        self.start()
+        text, plan = parse_plan('Fortalecer Munster | Diplomática | Casar | Segredo')
+        response = self.agent('ronan', action='pronto', text=text, plan=plan, number=1)
+        self.assertNotIn('Segredo',str(response))
+        self.assertNotIn('Segredo',str(self.agent('guilherme')))
+        self.assertNotIn('Segredo',str(self.api('publico')))
+        self.assertEqual(self.api()['round']['council']['ronan']['scheme'],'Segredo')
+        self.agent('guilherme',action='pronto',text='Defender',number=1)
+        self.assertEqual(self.judge('liberar')['council']['ronan']['status'],'authorized')
+        self.agent('ronan',action='feito',text='Recusado',number=1)
+        final=self.judge('parar')['council']
+        self.assertEqual(final['ronan']['result'],'Recusado')
+        self.assertEqual(final['guilherme']['status'],'cancelled')
+        self.assertFalse(self.judge('iniciar')['council'])
+
+    def test_plano_nao_pode_autorizar(self):
+        self.start()
+        self.reject(409,self.api,'ronan','/agente',dict(telemetry=p.sample('ronan',1),
+                    action='pronto',number=1,text='Plano',plan={'status':'authorized'}))
+        self.assertFalse(self.api()['round']['council'])
+
+    def test_data_alterada(self):
+        self.start()
+        self.agent('ronan',action='pronto',text='Defender',number=1)
+        self.agent('guilherme',step=2)
+        self.assertEqual(self.api()['round']['phase'],'Interrompida')
+        self.reject(409,self.judge,'liberar')

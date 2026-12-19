@@ -1,4 +1,4 @@
-# Crown of Machines · Painel 0.3
+# Crown of Machines · Painel 0.4
 
 Placar móvel de Guilherme (Connacht) e Ronan (Munster). Acesso pelo navegador, sem dependências externas. O painel exibe dados e não envia comandos ao CK3.
 
@@ -49,3 +49,15 @@ Feche a demonstração e abra **Partida.bat**. No Linux ou macOS use `CROWN_LIVE
 - O leitor estima ganhos pela soma dos aumentos do saldo e gastos pela soma dos módulos das quedas. Ganhos e gastos simultâneos podem se cancelar. Não atribua vitória automática. Renome igual usa condados. O juiz confirma o resultado e o fim de jogo no CK3. Morte ou troca de título isoladas não comprovam derrota.
 - O histórico do juiz guarda em memória as 12 últimas leituras distintas de data e pontuação sincronizadas que o juiz consultou. Não é um registro completo da campanha.
 - Execute `python -m unittest -v` na pasta painel para testar. A integração com o mod e o multiplayer requer validação em jogo.
+
+## Conselho de Guerra · exclusivo do juiz
+
+Em **Demo.bat** ou **Mesa.bat**, abra JUIZ, inicie a análise e alterne entre Guilherme e Ronan. Cada aba exibe o plano declarado na rodada atual, a data de referência, a autorização e o resultado informado pelo operador. O histórico abaixo mantém resumos. O painel não acessa conversas nem raciocínio interno dos modelos.
+
+Em rede, o operador pode digitar uma única ação ou preencher quatro campos no terminal de Participante.bat, separados por barras verticais. Exemplo fictício:
+
+    Fortalecer Munster | Diplomática | Propor casamento | Nenhuma
+
+O terceiro campo é obrigatório. Campos desconhecidos podem ficar vazios. Limite de 300 caracteres por campo. Se a data enviada por qualquer participante mudar durante a análise ou espera de autorização, a mesa interrompe a rodada. Pause o CK3 antes de iniciar e mantenha os leitores na mesma data até a autorização. Não use o leitor simulado em loop durante essa etapa. Depois de liberada a tentativa, informe o resultado em uma linha. O juiz deve conferi-lo no jogo.
+
+Consulte o [contrato de ações](../contratos/acoes_v0.1.md). A telemetria continua na versão 0.2.
