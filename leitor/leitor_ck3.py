@@ -198,10 +198,57 @@ def _round(x):
     return int(round(x)) if isinstance(x, (int, float)) else None
 
 
-def parse_save(path):
+def _house_to_dynasty(txt, house):
+    if house is None:
+        return None
+    dyns = _key_block(txt, "dynasties")
+    dh = _key_block(dyns, "dynasty_house") if dyns else None
+    hb = _key_block(dh, str(house)) if dh else None
+    return _num(hb, r"\bdynasty=(\d+)", int)
+
+
+def _index_titles(lt):
+    """id -> (key, holder, de_facto_liege) de todos os titulos, numa passada."""
+    idx = {}
+    if not lt:
+        return idx
+    for m in re.finditer(r"(?m)^(\d+)=\{", lt):
+        tid = m.group(1)
+        seg = lt[m.end() - 1: m.end() - 1 + 8000]
+        hp = seg.find("history=")           # holder/liege ficam antes da history
+        head = seg[:hp] if hp != -1 else seg
+        k = re.search(r"\bkey=([A-Za-z]_[A-Za-z0-9_]+)", head)
+        h = re.search(r"\bholder=(\d+)", head)
+        df = re.search(r"\bde_facto_liege=(\d+)", head)
+        idx[tid] = (k.group(1) if k else None,
+                    h.group(1) if h else None,
+                    df.group(1) if df else None)
+    return idx
+
+
+def _realm_counties(idx, pid):
+    """Condados cujo topo da cadeia de_facto_liege e segurado pelo jogador
+    (= territorio do reino, incluindo vassalos)."""
+    def top_holder(tid):
+        seen = set()
+        while tid in idx and tid not in seen:
+            seen.add(tid)
+            _, h, df = idx[tid]
+            if df is None:
+                return h
+            tid = df
+        return idx.get(tid, (None, None, None))[1]
+    return sum(1 for tid, (k, h, df) in idx.items()
+               if k and k.startswith("c_") and top_holder(tid) == pid)
+
+
+def parse_save(path, ruler_id=None, dynasty_id=None):
     """Le um save do CK3 em TEXTO (nao-ironman, ou gerado com -debug_mode) e
-    extrai os campos do contrato v0.2. Save ironman (binario) nao e suportado."""
+    extrai os campos do contrato v0.2. Save ironman (binario) nao e suportado.
+    Numa partida multiplayer, escolhe o jogador por --dynasty-id (preferido,
+    sobrevive a sucessao) ou --ruler-id."""
     data = {}
+    note = None
     txt = read_gamestate_text(path)
     if txt is None:
         return data, "save ironman/binario: rode o CK3 com -debug_mode pra gerar save em texto"
@@ -211,16 +258,35 @@ def parse_save(path):
         y, mo, d = map(int, m.groups())
         data["game_date"] = f"{y:04d}-{mo:02d}-{d:02d}"
 
-    mp = re.search(r"currently_played_characters=\{\s*(\d+)", txt)
-    if not mp:
-        return data, "nao achei o personagem do jogador (currently_played_characters)"
-    pid = mp.group(1)
-    data["ruler_id"] = int(pid)
+    mp = re.search(r"currently_played_characters=\{([^}]*)\}", txt)
+    played = re.findall(r"\d+", mp.group(1)) if mp else []
+    if not played:
+        return data, "nao achei jogadores (currently_played_characters)"
 
     living = _key_block(txt, "living")
+    pid = None
+    if dynasty_id is not None:                 # escolhe pelo dono da dinastia
+        for cid in played:
+            cb = _key_block(living, cid)
+            if cb and _house_to_dynasty(txt, _num(cb, r"dynasty_house=(\d+)", int)) == int(dynasty_id):
+                pid = cid
+                break
+        if pid is None:
+            note = f"nenhum jogador da dinastia {dynasty_id} no save; usei o 1o"
+    elif ruler_id is not None:
+        if str(ruler_id) in played or _key_block(living, str(ruler_id)):
+            pid = str(ruler_id)
+        else:
+            note = f"ruler-id {ruler_id} nao esta entre os jogados; usei o 1o"
+    elif len(played) > 1:
+        note = "varios jogadores no save; usei o 1o. Passe --dynasty-id ou --ruler-id."
+    if pid is None:
+        pid = played[0]
+    data["ruler_id"] = int(pid)
+
     cb = _key_block(living, pid)
     if not cb:
-        return data, f"personagem {pid} nao encontrado em living (morto / game over?)"
+        return data, (note or f"personagem {pid} nao esta em living (morto / game over?)")
 
     mn = re.search(r'first_name="([^"]*)"', cb)
     if mn:
@@ -236,48 +302,36 @@ def parse_save(path):
         pi = _key_block(ad, "piety")
         data["piety"] = _round(_num(pi, r"currency=([\d.]+)"))
 
+    outer = _key_block(txt, "landed_titles")
+    lt = _key_block(outer, "landed_titles") if outer else None
+    idx = _index_titles(lt)
     ld = _key_block(cb, "landed_data")
     if ld:
         dm = re.search(r"domain=\{([^}]*)\}", ld)
         domain = dm.group(1).split() if dm else []
         data["has_heir"] = bool(re.search(r"succession=\{\s*\d+", ld))
-        outer = _key_block(txt, "landed_titles")
-        lt = _key_block(outer, "landed_titles") if outer else None
-        if lt and domain:
-            counties = 0
-            for idx, tid in enumerate(domain):
-                tb = _key_block(lt, tid)
-                k = re.search(r"\bkey=([A-Za-z]_[A-Za-z0-9_]+)", tb) if tb else None
-                key = k.group(1) if k else None
-                if idx == 0 and key:
-                    data["primary_title"] = key   # 1o do dominio = titulo primario
-                if key and key.startswith("c_"):
-                    counties += 1
-            data["counties"] = counties           # condados do dominio (demesne)
+        if domain and domain[0] in idx:
+            data["primary_title"] = idx[domain[0]][0]   # 1o do dominio
+    if idx:
+        data["counties"] = _realm_counties(idx, pid)     # reino inteiro (de facto)
 
-    if house is not None:
+    dynid = _house_to_dynasty(txt, house)
+    if dynid is not None:
+        data["dynasty_id"] = dynid
         dyns = _key_block(txt, "dynasties")
-        dh = _key_block(dyns, "dynasty_house") if dyns else None
-        hb = _key_block(dh, str(house)) if dh else None
-        dynid = _num(hb, r"\bdynasty=(\d+)", int)
-        if dynid is not None:
-            data["dynasty_id"] = dynid
-            inner = _key_block(dyns, "dynasties")
-            db = _key_block(inner, str(dynid)) if inner else None
-            dp = _key_block(db, "prestige")       # renome da dinastia fica em "prestige"
-            if dp:
-                cur = _num(dp, r"currency=([\d.-]+)")
-                acc = _num(dp, r"accumulated=([\d.-]+)")
-                data["renown_total"] = _round(cur)
-                data["renown_earned"] = _round(acc)   # EXATO: adquirido incl. gasto
-                if cur is not None and acc is not None:
-                    data["renown_spent"] = _round(acc - cur)
+        inner = _key_block(dyns, "dynasties") if dyns else None
+        db = _key_block(inner, str(dynid)) if inner else None
+        dp = _key_block(db, "prestige")        # renome da dinastia fica em "prestige"
+        if dp:
+            data["renown_total"] = _round(_num(dp, r"currency=([\d.-]+)"))
+            # accumulated cru -> build_record desconta o inicial da partida
+            data["renown_accumulated"] = _num(dp, r"accumulated=([\d.-]+)")
 
     wars = _key_block(txt, "wars")
     data["at_war"] = bool(wars and re.search(r"\b" + pid + r"\b", wars))
     sch = _key_block(txt, "schemes")
     data["active_schemes"] = len(re.findall(r"\bowner=" + pid + r"\b", sch)) if sch else 0
-    return data, None
+    return data, note
 
 
 # ---------------- log do jogo: eventos de fluxo (morte/guerra) ----------------
@@ -317,12 +371,24 @@ def build_record(args, state):
     else:
         save_path = find_latest_save(args.save_dir) if args.save_dir else None
         if save_path:
-            data, note = parse_save(save_path)
+            data, note = parse_save(save_path, ruler_id=args.ruler_id,
+                                    dynasty_id=args.dynasty_id)
         else:
             data, note = {}, "nenhum save .ck3 encontrado em --save-dir"
     rec.update({k: v for k, v in data.items() if k in rec})
-    # sim nao traz renome acumulado -> estima por deltas; save traz o exato (accumulated)
-    if rec.get("renown_earned") is None:
+    # renome ADQUIRIDO na competicao: desconta o acumulado inicial da dinastia
+    acc = data.get("renown_accumulated")
+    if acc is not None:
+        cur = rec.get("renown_total") or 0
+        if "renown_acc0" not in state:
+            state["renown_acc0"] = acc          # baseline fixado na 1a leitura
+            state["renown_cur0"] = cur
+        earned = acc - state["renown_acc0"]
+        spent = earned - (cur - state.get("renown_cur0", 0))
+        rec["renown_earned"] = _round(max(0, earned))
+        rec["renown_spent"] = _round(max(0, spent))
+    elif rec.get("renown_earned") is None:
+        # sim: sem accumulated -> estima por deltas do renown_total
         rec["renown_earned"], rec["renown_spent"] = update_renown(state, rec["renown_total"])
     state["sequence"] = state.get("sequence", 0) + 1
     rec["sequence"] = state["sequence"]
@@ -364,6 +430,10 @@ def main():
     ap.add_argument("--match-id", default="irlanda_001")
     ap.add_argument("--mode", default="sim", choices=["sim", "save"])
     ap.add_argument("--save-dir", help="pasta de saves do CK3 (modo save)")
+    ap.add_argument("--dynasty-id", type=int,
+                    help="id da dinastia do jogador (modo save, MP; preferido: sobrevive a sucessao)")
+    ap.add_argument("--ruler-id", type=int,
+                    help="id do personagem do jogador (modo save, MP; alternativa ao --dynasty-id)")
     ap.add_argument("--log", help="caminho do game.log do CK3 (eventos de fluxo)")
     ap.add_argument("--out", help="json de saida (default <player>.json)")
     ap.add_argument("--state", help="estado persistente (default .<player>_state.json)")

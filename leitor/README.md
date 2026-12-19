@@ -26,6 +26,7 @@ python3 leitor_ck3.py --player ronan --mode save \
 - `--match-id` (default `irlanda_001`)
 - `--mode sim|save` (default `sim`)
 - `--save-dir` pasta de saves (modo save)
+- `--dynasty-id` / `--ruler-id` escolhe o jogador no save (MP); `--dynasty-id` é o preferido (sobrevive à sucessão)
 - `--log` caminho do `game.log` (eventos de morte/guerra)
 - `--out` json de saída (default `<player>.json`)
 - `--state` estado persistente (default `state/<match_id>/<mode>/<player>.json`)
@@ -43,7 +44,10 @@ python3 leitor_ck3.py --player ronan --mode save \
   `renown_earned` vem do `accumulated` do renome da dinastia — valor **exato** do
   adquirido (incl. gasto), não estimativa. Save **ironman** (binário) não é lido:
   rode o CK3 com `-debug_mode`. Campo não lido = `null` ("não sei", nunca 0).
-  Testado contra o save real 1.21.2 (167 MB) em ~4 s.
+  Testado contra o save real 1.21.2 (167 MB) em ~4 s. Em MP, escolhe o jogador
+  por `--dynasty-id`/`--ruler-id`. `counties` = condados do **reino** (de facto,
+  inclui vassalos). `renown_earned` é o adquirido **na competição** (desconta o
+  `accumulated` inicial da dinastia, fixado na 1ª leitura).
 
 ## Os 3 pontos do Guilherme
 1. **Morte sem identificação.** O marcador do mod é anônimo de propósito; o
