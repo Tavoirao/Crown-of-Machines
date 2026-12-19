@@ -13,7 +13,9 @@ contrato de AÇÕES (a resposta do agente) é separado e fica com o Guilherme
 
 - `schema_version`: `"decisao-0.1"`
 - `match_id`: ex. `"irlanda_001"`
-- `round_id`: inteiro, número da rodada
+- `round_id`: inteiro sequencial a partir de 1, GERADO pelo servidor do juiz; o
+  participante usa o número recebido. Rodadas extraordinárias (guerra, sucessão,
+  evento) recebem `round_id` próprio, mesmo caindo na mesma `game_date`.
 - `player`: `"ronan"` | `"guilherme"`
 - `game_date`: data-alvo CONGELADA da rodada (`YYYY-MM-DD`)
 
