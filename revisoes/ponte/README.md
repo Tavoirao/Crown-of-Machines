@@ -1,5 +1,9 @@
 # Revisões da Ponte para Chrome
 
+## [Ponte 0.2.10 · Revisão independente](0.2.10.md)
+
+A correção dos dois destinos passou nos três testes. Na execução final do [teste de visibilidade e reabertura](testes/0.2.10/teste-painel-aba.cjs), todos os avisos chegaram com o painel aberto. Perdeu-se a identificação da caixa em três de três cenários de reabertura. A pendência foi preservada. Há também uma diferença entre confirmar e descartar no encerramento das vigias após reabrir.
+
 ## [Ponte 0.2.9 · Revisão independente](0.2.9.md)
 
 Passaram os oito casos de aviso e nenhum dos doze casos com atraso manteve “Pronto” desatualizado. No [novo teste para dois destinos](testes/0.2.9/teste-aviso-duplo.cjs), passou um de três cenários. Um aviso pode substituir o outro ou se perder enquanto o segundo campo está sendo preenchido.
