@@ -129,7 +129,7 @@ async function chatWrite(text, kind, origin, path) {
   // Junto vai um dado a mais: se o navegador registrou algum toque de verdade dele na página depois da escrita (tecla, clique, colagem).
   // Evento fabricado pela página não conta como toque. Isso só muda a frase do aviso, nunca esconde o aviso.
   // Ela não escreve nada. Para quando a conversa muda, quando o painel manda (chatDisarm), quando chega outra escrita,
-  // depois do primeiro aviso ou depois de 10 minutos.
+  // depois do primeiro aviso ou depois de 10 minutos. Desde a 0.2.12, nos três primeiros casos e no último ela avisa que parou.
   const vez=Date.now().toString(36)+Math.random().toString(36).slice(2,8),until=Date.now()+600000
   const TOUCH=['pointerdown','keydown','beforeinput','input','paste','cut','drop','compositionstart']
   let on=true,touched=false
@@ -141,16 +141,21 @@ async function chatWrite(text, kind, origin, path) {
   }
   // Uma conferência da caixa, agora. A vigia chama a cada 60 ms. Desde a 0.2.11, o painel reaberto também pede uma (chatSeen),
   // para não depender da próxima olhada: numa aba escondida o navegador espaça os temporizadores.
-  const peek=()=>{
-    if(!on) return
-    if(!same()||Date.now()>until) return stop()
-    const now=valid(box)?raw():null
-    const why=now===null?'trocada':exact(now)===exact(text)||soft(now)===soft(text)?'':exact(now)?'outro':'vazia'
-    if(!why) return
+  // O aviso. 0.2.11: o que a vigia viu fica guardado aqui na página. Se o painel estiver fechado nesta hora, ele pergunta ao reabrir (chatSeen).
+  const tell=why=>{
     stop()
-    // 0.2.11: o que a vigia viu fica guardado aqui na página. Se o painel estiver fechado nesta hora, ele pergunta ao reabrir (chatSeen).
     globalThis.__ponteVisto={vez,motivo:why,tocou:touched}
     try{chrome.runtime.sendMessage({ponte:'mudou',vez,motivo:why,tocou:touched}).catch(()=>{})}catch{}
+  }
+  const peek=()=>{
+    if(!on) return
+    // 0.2.12, decisão do Gustavo: a vigia não para mais calada. Se a aba saiu da conversa ou se passaram os 10 minutos,
+    // ela avisa que parou de olhar, para o painel trocar o "Pronto" por esse aviso.
+    if(!same()) return tell('conversa')
+    if(Date.now()>until) return tell('prazo')
+    const now=valid(box)?raw():null
+    const why=now===null?'trocada':exact(now)===exact(text)||soft(now)===soft(text)?'':exact(now)?'outro':'vazia'
+    if(why) tell(why)
   }
   const look=()=>{
     peek()
@@ -158,7 +163,8 @@ async function chatWrite(text, kind, origin, path) {
     if(on) setTimeout(look,60)?.unref?.()
   }
   for(const type of TOUCH) document.addEventListener(type,seen,true)
-  globalThis.__ponteVigia={stop,vez,peek}
+  // quit: a vigia é mandada parar de fora (chatDisarm). Se ainda estava olhando, avisa que parou. O painel que mandou parar já não espera esse aviso e o ignora.
+  globalThis.__ponteVigia={stop,vez,peek,quit:()=>{if(on) tell('parou')}}
   setTimeout(look,60)?.unref?.()
   return {ok,changed,how,vez}
 }
@@ -233,7 +239,10 @@ function chatAim(origin, path, token, limit=60000) {
 // Com clear, apaga também a caixa que já estava mostrada (ao vincular a conversa de novo e, desde a 0.2.6, ao descartar com NÃO ENVIEI).
 function chatDisarm(clear) {
   globalThis.__ponteMira?.stop()
-  globalThis.__ponteVigia?.stop()
+  // 0.2.12: a vigia avisa que parou. Vale para quando a conversa é vinculada de novo pelo ícone com uma mensagem ainda à espera.
+  const live=globalThis.__ponteVigia
+  if(live?.quit) live.quit()
+  else live?.stop()
   if(clear){
     globalThis.__ponteCaixa=null
     for(const stale of document.querySelectorAll('[data-ponte-caixa]')) stale.removeAttribute('data-ponte-caixa')

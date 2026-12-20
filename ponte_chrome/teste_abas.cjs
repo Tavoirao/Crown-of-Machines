@@ -1,4 +1,4 @@
-// Simula a interface da Ponte 0.2.11. Não abre o Chrome nem os chats.
+// Simula a interface da Ponte 0.2.12. Não abre o Chrome nem os chats.
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict')
 const session={},local={},tabs={}
 let updated=()=>{},removed=()=>{}
@@ -35,12 +35,15 @@ const chrome={
     return [{result:fits(world,target.tabId)}]}}}
 const navigator={clipboard:{readText:async()=>{if(blocked) throw Error('sem permissão');return clip},writeText:async text=>{if(mute) throw Error('sem permissão');clip=text}}}
 const tick=()=>new Promise(done=>setTimeout(done,10))
+// O prazo de 10 minutos do painel não corre de verdade no teste: fica guardado aqui para ser disparado à mão.
+const deadlines=[]
+const timer=(run,ms,...rest)=>ms>=5000?(deadlines.push(run),{unref(){}}):setTimeout(run,ms,...rest)
 // Abre a Ponte do zero, como quando o painel lateral é aberto.
 async function boot(){
   const elements={}
   const el=id=>elements[id]??={style:{},value:'',checked:id==='fill',textContent:'',classList:{toggle(){}},select(){},replaceChildren(){}}
   const document={getElementById:el,createElement:()=>({append(){},click(){},style:{}}),createDocumentFragment:()=>({append(){}})}
-  const ctx=vm.createContext({chrome,document,navigator,URL,Blob,setTimeout,Date,structuredClone})
+  const ctx=vm.createContext({chrome,document,navigator,URL,Blob,setTimeout:timer,Date,structuredClone})
   for(const path of ['core.js','ponte.js']) vm.runInContext(fs.readFileSync(path,'utf8'),ctx)
   await tick();await ctx.check()
   return {el,ctx}
@@ -49,6 +52,8 @@ let el,ctx
 const status=()=>el('status').textContent
 const shown=id=>el(id).style.display==='block'
 const log=()=>local.log||[]
+// O que a Ponte guardou das caixas, sem o prazo de cada vigia (que é um horário).
+const eye=()=>{const kept=structuredClone(local.olho);for(const item of Object.values(kept?.vigias||{})){assert.equal(typeof item.ate,'number');delete item.ate};return kept}
 
 async function test(){
   ({el,ctx}=await boot())
@@ -450,9 +455,14 @@ async function test(){
   // A página carrega de novo com o texto conferido esperando.
   clip='Resposta conferida numa página que carregou de novo.'
   await el('g2r').onclick()
+  // 0.2.12: o sinal de carregamento sozinho não diz o que houve. A Ponte tira o "Pronto", pergunta à página e só então diz.
+  sight=()=>({on:false})
   updated('claude',{status:'loading'})
-  assert.match(status(),/A página do Ronan carregou de novo depois que eu escrevi/)
+  assert.match(status(),/^A aba do Ronan está carregando\. Estou conferindo a caixa\./);assert.doesNotMatch(status(),/Pronto\.|O texto está na caixa/)
+  await tick()
+  assert.match(status(),/^A página do Ronan carregou de novo ou mudou de endereço depois que eu escrevi, e eu parei de acompanhar a caixa\. Se você já tinha enviado, clique em ENVIEI/)
   await el('no').onclick()
+  sight=()=>({on:true})
   fits=()=>fine
   // 30. Casos da revisão da 0.2.9: avisos na mensagem para os dois e avisos que chegam com a Ponte ocupada.
   // a) A caixa do Ronan muda enquanto a Ponte ainda preenche a do Guilherme. O aviso fica guardado,
@@ -518,9 +528,9 @@ async function test(){
   fits=()=>({...fine,vez:'r1'})
   clip='Resposta conferida, com aviso, antes de o painel ser fechado.'
   await el('g2r').onclick()
-  assert.deepEqual(local.olho,{avisos:{},vigias:{claude:{tab:'claude',vez:'r1'}}})
+  assert.deepEqual(eye(),{avisos:{},vigias:{claude:{tab:'claude',vez:'r1'}}})
   await told('claude','r1','vazia',false)
-  assert.deepEqual(local.olho,{avisos:{claude:{why:'vazia',touched:false}},vigias:{}})
+  assert.deepEqual(eye(),{avisos:{claude:{why:'vazia',touched:false}},vigias:{}})
   probes.length=0
   ;({el,ctx}=await boot())
   assert.match(status(),/^Atenção: a caixa do Ronan ficou vazia depois que eu escrevi, sem toque registrado na página\..*Ficou uma mensagem sem confirmar, de Guilherme/);assert.doesNotMatch(status(),/Pronto\.|O texto está na caixa/)
@@ -535,7 +545,7 @@ async function test(){
   el('mine').value='Mensagem para os dois, com o painel fechado no meio da espera.'
   fits=(world,tab)=>({...fine,vez:tab==='gpt'?'g2':'c2'})
   await el('both').onclick()
-  assert.deepEqual(local.olho,{avisos:{},vigias:{claude:{tab:'claude',vez:'c2'},gpt:{tab:'gpt',vez:'g2'}}})
+  assert.deepEqual(eye(),{avisos:{},vigias:{claude:{tab:'claude',vez:'c2'},gpt:{tab:'gpt',vez:'g2'}}})
   sight=tab=>tab==='claude'?{on:false,why:'vazia',touched:false}:{on:true}
   probes.length=0
   ;({el,ctx}=await boot())
@@ -545,7 +555,7 @@ async function test(){
   // A vigia do Guilherme voltou a valer: um aviso dela, depois de reaberto, entra junto com o do Ronan.
   await told('gpt','g2','outro',true)
   assert.match(status(),/^A caixa do Guilherme ficou com um texto diferente do que eu pus depois que eu escrevi\. Atenção: a caixa do Ronan ficou vazia/)
-  assert.deepEqual(local.olho,{avisos:{claude:{why:'vazia',touched:false},gpt:{why:'outro',touched:true}},vigias:{}})
+  assert.deepEqual(eye(),{avisos:{claude:{why:'vazia',touched:false},gpt:{why:'outro',touched:true}},vigias:{}})
   await el('no').onclick()
   // c) A vigia não está mais na página (ela carregou de novo com o painel fechado), ou a aba nem responde.
   // A Ponte não afirma nada sobre a caixa: diz que parou de acompanhar.
@@ -556,7 +566,7 @@ async function test(){
     sight=()=>{if(gone==='sem resposta') throw Error('aba fechada');return {on:false}}
     ;({el,ctx}=await boot())
     assert.match(status(),/^Não estou mais acompanhando a caixa do Ronan\. Olhe a caixa antes de decidir\. Ficou uma mensagem sem confirmar, de Guilherme/,gone)
-    assert.deepEqual(local.olho,{avisos:{claude:{why:'cego'}},vigias:{}},gone)
+    assert.deepEqual(eye(),{avisos:{claude:{why:'cego'}},vigias:{}},gone)
     // Reaberto de novo, o recado é o mesmo, sem nova pergunta à página.
     probes.length=0
     ;({el,ctx}=await boot())
@@ -578,7 +588,7 @@ async function test(){
   sight=()=>({on:true})
   ;({el,ctx}=await boot())
   assert.match(status(),/^Ficou uma mensagem sem confirmar, de Guilherme/)
-  assert.deepEqual(local.olho,{avisos:{},vigias:{claude:{tab:'claude',vez:'r5'}}})
+  assert.deepEqual(eye(),{avisos:{},vigias:{claude:{tab:'claude',vez:'r5'}}})
   await told('claude','outra','vazia',true)
   assert.match(status(),/^Ficou uma mensagem sem confirmar, de Guilherme/)
   await told('claude','r5','vazia',true)
@@ -598,15 +608,119 @@ async function test(){
   assert.deepEqual(probes,[]);assert.match(status(),/^Não estou mais acompanhando a caixa do Ronan/)
   await el('no').onclick()
   fits=()=>fine;sight=()=>({on:true})
-  // 32. A conversa baixada traz hora, autor e destino de cada mensagem.
+  // 32. Decisão do Gustavo na 0.2.12: quando a Ponte para de olhar a caixa sem ter visto mudança, o "Pronto" vira aviso.
+  // a) A aba que tinha o texto conferido é fechada.
+  fits=()=>({...fine,vez:'p1'})
+  clip='Resposta conferida, e depois a aba do chat é fechada.'
+  await el('g2r').onclick()
+  assert.match(status(),/^Pronto\./)
+  removed('claude');await tick()
+  assert.match(status(),/^A aba do Ronan fechou depois que eu escrevi, e eu parei de acompanhar a caixa\. Se você já tinha enviado, clique em ENVIEI\. Se não, clique em NÃO ENVIEI e repasse de novo\.$/)
+  assert.deepEqual(eye(),{avisos:{claude:{why:'fechou',touched:false}},vigias:{}})
+  await el('no').onclick()
+  // b) A página avisa que parou: a aba saiu da conversa, passaram os 10 minutos, ou a conversa foi vinculada de novo pelo ícone.
+  for(const [why,pattern] of [['conversa',/^A aba do Ronan saiu da conversa depois que eu escrevi, e eu parei de acompanhar a caixa\. Se você já tinha enviado, clique em ENVIEI/],
+    ['prazo',/^Parei de acompanhar a caixa do Ronan depois de 10 minutos\. Confira a caixa antes de enviar\. Depois de enviar, clique em ENVIEI aqui na Ponte\.$/],
+    ['parou',/^Parei de acompanhar a caixa do Ronan\. Confira a caixa antes de enviar\. Depois de enviar, clique em ENVIEI aqui na Ponte\.$/]]){
+    clip='Resposta conferida, e depois a vigia para por '+why+'.'
+    await el('g2r').onclick()
+    assert.match(status(),/^Pronto\./,why)
+    await told('claude','p1',why,false)
+    assert.match(status(),pattern,why);assert.doesNotMatch(status(),/Pronto\.|O texto está na caixa|Atenção/,why)
+    assert.ok(shown('yes')&&shown('no'),why)
+    await el('no').onclick()
+  }
+  // c) A garantia do painel: nenhum aviso chegou em 10 minutos (página travada, aviso perdido). O próprio painel encerra a vigia.
+  clip='Resposta conferida, e a página nunca mais dá notícia.'
+  deadlines.length=0
+  await el('g2r').onclick()
+  assert.equal(deadlines.length,1);assert.match(status(),/^Pronto\./)
+  deadlines[0]()
+  assert.match(status(),/^Parei de acompanhar a caixa do Ronan depois de 10 minutos\./);assert.doesNotMatch(status(),/Pronto\./)
+  // Um aviso atrasado da página, depois disso, não muda nada. E o prazo de uma mensagem já encerrada não faz nada.
+  const after=status()
+  await told('claude','p1','vazia',true)
+  assert.equal(status(),after)
+  await el('no').onclick()
+  const closed=status()
+  deadlines[0]()
+  assert.equal(status(),closed)
+  // d) Mensagem para os dois: a vigia de um chat para, e o outro continua como estava.
+  el('mine').value='Mensagem para os dois, com a vigia de um deles parando.'
+  fits=(world,tab)=>({...fine,vez:tab==='gpt'?'pg':'pc'})
+  await el('both').onclick()
+  await told('gpt','pg','prazo',false)
+  assert.match(status(),/^Parei de acompanhar a caixa do Guilherme depois de 10 minutos\. Ronan: já está na caixa, é só enviar\./)
+  assert.doesNotMatch(status(),/Guilherme: já está na caixa|Confira a caixa antes de enviar/)
+  // Reaberto, o aviso de que a Ponte parou de olhar continua lá, e a página do outro chat responde que parou por prazo.
+  sight=tab=>tab==='claude'?{on:false,why:'prazo',touched:false}:{on:true}
+  probes.length=0
+  ;({el,ctx}=await boot())
+  assert.deepEqual(probes,[{tab:'claude',vez:'pc'}])
+  assert.match(status(),/^Parei de acompanhar a caixa do Guilherme depois de 10 minutos\. Parei de acompanhar a caixa do Ronan depois de 10 minutos\. Ficou uma mensagem sem confirmar, de Gustavo/)
+  await el('no').onclick()
+  // e) Vigia retomada depois de reabrir: o prazo do painel continua valendo para ela.
+  fits=()=>({...fine,vez:'p5'})
+  clip='Resposta conferida, painel reaberto, e depois a página nunca mais dá notícia.'
+  await el('g2r').onclick()
+  sight=()=>({on:true})
+  deadlines.length=0
+  ;({el,ctx}=await boot())
+  assert.equal(deadlines.length,1);assert.match(status(),/^Ficou uma mensagem sem confirmar, de Guilherme/)
+  deadlines[0]()
+  assert.match(status(),/^Parei de acompanhar a caixa do Ronan depois de 10 minutos\..*Ficou uma mensagem sem confirmar, de Guilherme/)
+  await el('no').onclick()
+  // f) Caso da revisão da 0.2.11: a aba troca de endereço sem recarregar, e o navegador avisa que ela está carregando.
+  // A Ponte não diz que a página recarregou nem que o texto saiu: pergunta à página, e ela responde que saiu da conversa.
+  fits=()=>({...fine,vez:'p6'})
+  clip='Resposta conferida, e depois a aba troca de endereço sem recarregar.'
+  await el('g2r').onclick()
+  sight=()=>({on:false,why:'conversa',touched:false})
+  probes.length=0
+  updated('claude',{status:'loading'})
+  assert.match(status(),/^A aba do Ronan está carregando\. Estou conferindo a caixa\./)
+  await tick()
+  assert.deepEqual(probes,[{tab:'claude',vez:'p6'}])
+  assert.match(status(),/^A aba do Ronan saiu da conversa depois que eu escrevi, e eu parei de acompanhar a caixa\./);assert.doesNotMatch(status(),/carregou de novo|saiu da caixa|Pronto\./)
+  await el('no').onclick()
+  // O aviso da própria página chega enquanto a Ponte está perguntando: fica um aviso só.
+  clip='Resposta conferida, com o aviso da página chegando junto com a pergunta.'
+  await el('g2r').onclick()
+  sight=(tab,vez)=>{told(tab,vez,'conversa',false);return {on:false,why:'conversa',touched:false}}
+  updated('claude',{status:'loading'});await tick()
+  assert.match(status(),/^A aba do Ronan saiu da conversa depois que eu escrevi, e eu parei de acompanhar a caixa\. Se você já tinha enviado/)
+  assert.deepEqual(eye(),{avisos:{claude:{why:'conversa',touched:false}},vigias:{}})
+  await el('no').onclick()
+  // A aba avisou que está carregando, mas a vigia continua lá, olhando a mesma caixa: o "Pronto" volta, e um aviso posterior entra.
+  clip='Resposta conferida, com um sinal de carregamento que não mudou nada.'
+  await el('g2r').onclick()
+  sight=()=>({on:true})
+  updated('claude',{status:'loading'})
+  assert.doesNotMatch(status(),/Pronto\./)
+  await tick()
+  assert.match(status(),/^Pronto\. O texto está na caixa do Ronan\. Confira e envie\./)
+  assert.deepEqual(eye(),{avisos:{},vigias:{claude:{tab:'claude',vez:'p6'}}})
+  await told('claude','p6','vazia',true)
+  assert.match(status(),/^A caixa do Ronan ficou vazia depois que eu escrevi\. Se você enviou/)
+  await el('no').onclick()
+  // O painel fecha no meio dessa conferência. Reaberto, ele pergunta de novo à página, em vez de mostrar "está carregando" para sempre.
+  clip='Resposta conferida, com o painel fechado no meio da conferência.'
+  await el('g2r').onclick()
+  local.olho.avisos.claude={why:'vendo'}
+  probes.length=0
+  ;({el,ctx}=await boot())
+  assert.deepEqual(probes,[{tab:'claude',vez:'p6'}]);assert.match(status(),/^Ficou uma mensagem sem confirmar, de Guilherme/)
+  await el('no').onclick()
+  fits=()=>fine;sight=()=>({on:true})
+  // 33. A conversa baixada traz hora, autor e destino de cada mensagem.
   const text=ctx.transcript(log())
   assert.match(text,/GUILHERME \(ChatGPT\) → RONAN \(Claude\)/);assert.match(text,/GUSTAVO → OS DOIS/);assert.match(text,/também no diário do painel/)
-  // 33. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
+  // 34. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
   tabs.claude.url='https://claude.ai/chat/3'
   seen=writes.length
   clip='Sétima resposta, que não deve sair porque a aba mudou.'
   await el('g2r').onclick()
   assert.equal(writes.length,seen);assert.match(status(),/Falta vincular/);assert.ok(!shown('yes'))
-  console.log('OK: 33 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
+  console.log('OK: 34 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})

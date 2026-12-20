@@ -243,6 +243,34 @@ async function main(){
     await press('#g2r',/clique uma vez dentro da caixa de mensagem do Ronan/)
     await claude.click('#host .ProseMirror')
     await until(/caixa do Ronan.*ENVIEI/)
+    // Decisão do Gustavo na 0.2.12: quando a Ponte para de olhar a caixa, o "Pronto" vira aviso. Aqui a aba sai da conversa sem recarregar.
+    const home=new URL(claude.url()).pathname
+    await claude.evaluate(()=>history.pushState({},'','/chat/outra-conversa'))
+    await until(/^A aba do Ronan saiu da conversa depois que eu escrevi, e eu parei de acompanhar a caixa/)
+    assert.doesNotMatch(await status(),/Pronto\.|O texto está na caixa/)
+    assert.equal(await logged(),3)
+    // A Ponte não mexeu na caixa: o texto continua lá, como a página deixou.
+    assert.equal(key(await claude.evaluate('window.inside()')),key(toR+third))
+    console.log('ok a aba saiu da conversa:',await status())
+    await claude.evaluate(path=>history.pushState({},'',path),home)
+    await press('#no',/Descartada/)
+    await claude.evaluate('window.inside.clear()')   // o Gustavo apaga o texto que ficou na caixa, como o recado do descarte pede
+    await panel.waitForSelector('#g2r:not([disabled])',{timeout:8000})
+    await copy(third)
+    await press('#g2r',/clique uma vez dentro da caixa de mensagem do Ronan/)
+    await claude.click('#host .ProseMirror')
+    await until(/caixa do Ronan.*ENVIEI/)
+    // A página carrega de novo com o painel aberto. A Ponte pergunta à página antes de dizer, e não afirma que o texto saiu da caixa.
+    await claude.reload()
+    await until(/^A página do Ronan carregou de novo ou mudou de endereço depois que eu escrevi, e eu parei de acompanhar a caixa/)
+    assert.doesNotMatch(await status(),/Pronto\.|O texto está na caixa|saiu da caixa/)
+    console.log('ok a página carregou de novo com o painel aberto:',await status())
+    await press('#no',/Descartada/)
+    await panel.waitForSelector('#g2r:not([disabled])',{timeout:8000})
+    await copy(third)
+    await press('#g2r',/clique uma vez dentro da caixa de mensagem do Ronan/)
+    await claude.click('#host .ProseMirror')
+    await until(/caixa do Ronan.*ENVIEI/)
     await send(claude)
     await press('#yes',/Registrada na Ponte/)
     assert.equal(await logged(),4)
@@ -314,7 +342,7 @@ async function main(){
     console.log('ok registro e arquivo baixado:',download.suggestedFilename(),saved.length,'caracteres')
     assert.deepEqual(errors,[])
     if(shot) await panel.screenshot({path:shot,fullPage:true})
-    console.log('OK: Ponte carregada no Chrome de teste, cinco repasses, pedido de clique cancelado de quatro jeitos, caixa trocada entre repasses e durante a escrita, caixa vigiada depois do Pronto, painel fechado e reaberto de quatro jeitos, registro e arquivo.')
+    console.log('OK: Ponte carregada no Chrome de teste, cinco repasses, pedido de clique cancelado de quatro jeitos, caixa trocada entre repasses e durante a escrita, caixa vigiada depois do Pronto, painel fechado e reaberto de quatro jeitos, aviso quando a Ponte para de olhar a caixa, registro e arquivo.')
   }finally{
     if(context) await context.close()
     fs.rmSync(work,{recursive:true,force:true})

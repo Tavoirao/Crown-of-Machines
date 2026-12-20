@@ -291,7 +291,7 @@ async function main(){
         // Casos da revisão da 0.2.8: a caixa muda depois de o texto ter sido conferido. A Ponte continua olhando a caixa escolhida,
         // avisa uma vez, não escreve de novo e não adivinha o motivo. Só diz se houve ou não um toque de verdade na página.
         for(const [hash,kind,box] of [['gpt-antigo','gpt','#prompt-textarea'],['claude','claude','#host .ProseMirror']]){
-          const expected={'vazia':['mudou:vazia:sozinha'],'outro texto':['mudou:outro:sozinha'],'trocada':['mudou:trocada:sozinha'],'digitado':['mudou:outro:tocou'],'notas':[],'vigia parada':[],'outra conversa':[],'olhada na hora':['mudou:vazia:sozinha']}
+          const expected={'vazia':['mudou:vazia:sozinha'],'outro texto':['mudou:outro:sozinha'],'trocada':['mudou:trocada:sozinha'],'digitado':['mudou:outro:tocou'],'notas':[],'vigia parada':['mudou:parou:sozinha'],'outra conversa':['mudou:conversa:sozinha'],'prazo':['mudou:prazo:sozinha'],'olhada na hora':['mudou:vazia:sozinha']}
           for(const how of Object.keys(expected)){
             const site='https://ponte.test',label=hash+' '+how+' '+world
             const {page,write,choose,disarm,sent,seen,run}=await open(hash,world,how==='outra conversa'?site+'/chat/a':undefined)
@@ -311,6 +311,8 @@ async function main(){
             if(how==='notas') await page.fill('#notas','Anotação à parte')
             if(how==='vigia parada'){await disarm(false);await page.evaluate('window.inside.clear()')}
             if(how==='outra conversa'){await page.evaluate(()=>history.pushState({},'','/chat/b'));await page.evaluate('window.inside.clear()')}
+            // 0.2.12: a vigia não para calada. Mandada parar, fora da conversa ou passados os 10 minutos (aqui o relógio da página é adiantado), ela avisa que parou.
+            if(how==='prazo') await run('Date.now=()=>'+(Date.now()+700000)+';0')
             // 0.2.11: o painel reaberto pergunta no mesmo instante em que a caixa esvazia, antes da olhada seguinte da vigia.
             // A resposta já traz a mudança, e o aviso sai uma vez só.
             if(how==='olhada na hora') assert.deepEqual(await run('document.querySelector('+JSON.stringify(box)+').'+(kind==='gpt'?'value':'innerHTML')+'="";('+ctx.chatSeen.toString()+')('+JSON.stringify(reply.vez)+')'),
@@ -318,7 +320,7 @@ async function main(){
             await page.waitForTimeout(350)
             assert.deepEqual(await told(),expected[how],label)
             // O que a vigia viu fica guardado na página, igual ao aviso que ela mandou. Sem mudança, ela continua olhando.
-            // Vigia parada pelo painel ou pela troca de conversa: não está olhando e não tem aviso guardado.
+            // Vigia que parou sem ver mudança: não está olhando, e o motivo de ter parado fica guardado do mesmo jeito.
             const [,why,touch]=(expected[how][0]||'').split(':')
             assert.deepEqual(await seen(reply.vez),why?{on:false,why,touched:touch==='tocou'}:{on:how==='notas'},label+': resposta ao painel reaberto')
             // A Ponte não escreveu de novo: a caixa está como a página ou o Gustavo deixou.

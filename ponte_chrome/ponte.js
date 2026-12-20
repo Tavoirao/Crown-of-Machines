@@ -16,13 +16,29 @@ let busy=false,ready=false,panel=false,last='',doubt='',redo=null,pair=null,pend
 const sure=(key,text)=>({key,text})
 const SEEN={trocada:'sumiu ou foi trocada',outro:'ficou com um texto diferente do que eu pus',vazia:'ficou vazia'}
 const DUO='Se em algum chat o texto sumiu sem você ter enviado, clique em NÃO ENVIEI e mande de novo.'
+const GONE={
+  fechou:name=>'A aba do '+name+' fechou depois que eu escrevi, e eu parei de acompanhar a caixa.',
+  pagina:name=>'A página do '+name+' carregou de novo ou mudou de endereço depois que eu escrevi, e eu parei de acompanhar a caixa.',
+  conversa:name=>'A aba do '+name+' saiu da conversa depois que eu escrevi, e eu parei de acompanhar a caixa.',
+  prazo:name=>'Parei de acompanhar a caixa do '+name+' depois de 10 minutos.',
+  parou:name=>'Parei de acompanhar a caixa do '+name+'.'}
+// O "Pronto" só fica na tela enquanto a Ponte está de fato olhando a caixa. A página avisa quando para de olhar.
+// Este prazo é a garantia do lado do painel: se em 10 minutos não chegou aviso nenhum (página travada, aba descartada, aviso perdido),
+// o próprio painel dá a vigia por encerrada.
+const LIMIT=600000,GRACE=5000
+function guard(item){
+  setTimeout(()=>{if(watch[item.tab]===item) moved(item,'prazo',false)},Math.max(0,item.ate-Date.now())+GRACE)?.unref?.()
+}
 // O aviso conta só o que foi visto na caixa. "Sem toque registrado" é o que o navegador registrou naquela página, não quem mudou a caixa.
 // Na mensagem para os dois, o aviso de uma caixa não diz para clicar em ENVIEI: a confirmação ali vale pelos dois chats.
 function fact(key,duo){
   const {why,touched}=changed[key],name=chatName[key]
   // 0.2.11: ao reabrir o painel, a vigia daquela caixa não estava mais na página. A Ponte não sabe como a caixa ficou.
   if(why==='cego') return 'Não estou mais acompanhando a caixa do '+name+'.'+(duo?'':' Olhe a caixa antes de decidir.')
-  if(why==='pagina') return 'A página do '+name+' carregou de novo depois que eu escrevi, e o texto saiu da caixa.'+(duo?'':' Se você já tinha enviado, clique em ENVIEI. Se não, clique em NÃO ENVIEI e repasse de novo.')
+  // 0.2.12, decisão do Gustavo: quando a Ponte para de olhar a caixa sem ter visto mudança, o "Pronto" vira aviso.
+  if(GONE[why]) return GONE[why](name)+(duo?'':why==='prazo'||why==='parou'?' Confira a caixa antes de enviar.'+AFTER:' Se você já tinha enviado, clique em ENVIEI. Se não, clique em NÃO ENVIEI e repasse de novo.')
+  // A aba avisou que está carregando, e a Ponte ainda está perguntando à página o que houve (settle). Enquanto isso, nada de "Pronto".
+  if(why==='vendo') return 'A aba do '+name+' está carregando. Estou conferindo a caixa.'
   return (touched?'A caixa do ':'Atenção: a caixa do ')+name+' '+(SEEN[why]||'mudou')+' depois que eu escrevi'+(touched?'.':', sem toque registrado na página.')+
     (duo?'':touched&&why==='vazia'?' Se você enviou, clique em ENVIEI. Se não enviou, clique em NÃO ENVIEI.'
       :touched&&why==='outro'?' Se foi você que mudou, confira, envie e clique em ENVIEI. O registro guarda o texto que eu pus.'
@@ -39,7 +55,7 @@ const note=(...parts)=>{base=parts;paint()}
 function keep(){
   if(!pending||pending.confirmado) return
   const vigias={}
-  for(const item of Object.values(watch)) if(item.entry===pending) vigias[item.target]={tab:item.tab,vez:item.vez}
+  for(const item of Object.values(watch)) if(item.entry===pending) vigias[item.target]={tab:item.tab,vez:item.vez,ate:item.ate}
   try{chrome.storage.local.set({olho:{avisos:changed,vigias}}).catch(()=>{})}catch{}
 }
 const show=(id,on)=>{$(id).style.display=on?'block':'none'}
@@ -144,7 +160,7 @@ function transcript(log){
   const two=n=>String(n).padStart(2,'0')
   const stamp=t=>{const d=new Date(t);return two(d.getDate())+'/'+two(d.getMonth()+1)+'/'+d.getFullYear()+' '+two(d.getHours())+':'+two(d.getMinutes())+':'+two(d.getSeconds())}
   const names={guilherme:'GUILHERME (ChatGPT)',ronan:'RONAN (Claude)',gustavo:'GUSTAVO','os dois':'OS DOIS'}
-  const head='CROWN OF MACHINES · PONTE 0.2.11 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
+  const head='CROWN OF MACHINES · PONTE 0.2.12 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
     '\nCada entrada contém a cópia original confirmada no botão ENVIEI. Edições feitas no chat não entram nesta cópia.'+
     '\nA Ponte não confere o envio: vale a confirmação dele. A hora é a da confirmação.'
   const body=log.map(m=>'['+stamp(m.t)+'] '+names[m.de]+' → '+names[m.para]+(m.painel?' · também no diário do painel':'')+'\n\n'+m.texto)
@@ -207,7 +223,7 @@ async function deliver(links,target,text){
     const before=early[dest.id]
     delete early[dest.id]
     if(result.vez&&before?.vez===result.vez){changed[target]={why:before.why,touched:before.touched};paint()}
-    else if(result.vez) watch[dest.id]={tab:dest.id,target,vez:result.vez,entry:pending}
+    else if(result.vez) guard(watch[dest.id]={tab:dest.id,target,vez:result.vez,entry:pending,ate:Date.now()+LIMIT})
     keep()
     return 'caixa'
   }
@@ -460,7 +476,7 @@ async function back(olho){
   const entry=pending,keys=['gpt','claude']
   for(const key of keys){
     const kept=olho?.avisos?.[key]
-    if(kept&&typeof kept.why==='string') changed[key]={why:kept.why,touched:kept.touched===true}
+    if(kept&&typeof kept.why==='string'&&kept.why!=='vendo') changed[key]={why:kept.why,touched:kept.touched===true}
   }
   paint()
   const live=keys.filter(key=>olho?.vigias?.[key]&&!changed[key])
@@ -477,7 +493,7 @@ async function back(olho){
       const late=early[old.tab]
       delete early[old.tab]
       if(late?.vez===old.vez) changed[key]={why:late.why,touched:late.touched}
-      else if(seen?.on===true) watch[old.tab]={tab:old.tab,target:key,vez:old.vez,entry}
+      else if(seen?.on===true) guard(watch[old.tab]={tab:old.tab,target:key,vez:old.vez,entry,ate:typeof old.ate==='number'?old.ate:Date.now()+LIMIT})
       else changed[key]=typeof seen?.why==='string'?{why:seen.why,touched:seen.touched===true}:{why:'cego'}
     }
     paint();keep()
@@ -516,10 +532,35 @@ async function disarm(only){
   const live=[...Object.values(aims),...Object.values(watch)].filter(item=>!only||item.target===only)
   for(const item of live){
     if(aims[item.tab]===item) delete aims[item.tab]
-    if(watch[item.tab]===item) delete watch[item.tab]
+    if(watch[item.tab]===item){
+      delete watch[item.tab]
+      if(changed[item.target]?.why==='vendo') delete changed[item.target]
+    }
   }
   if(live.length) keep()
   for(const tab of new Set(live.map(item=>item.tab))) try{await within(chrome.scripting.executeScript({target:{tabId:tab},world:'ISOLATED',func:chatDisarm,args:[false]}),1500)}catch{}
+}
+// 0.2.12. A aba avisou que está carregando. Isso sozinho não diz o que houve com a caixa: pode ser recarga, e pode ser só troca de endereço
+// sem recarregar, com o texto ainda lá (revisão da 0.2.11). A Ponte tira o "Pronto" da tela enquanto confere, espera a aba assentar
+// e pergunta à própria página. Vale a resposta dela: continua olhando, parou por um motivo que ela mesma diz, ou não está mais lá.
+async function settle(item){
+  if(item.settling) return
+  item.settling=true
+  changed[item.target]={why:'vendo'}
+  paint()
+  let seen
+  try{
+    for(let i=0;i<80&&(await chrome.tabs.get(item.tab)).status==='loading';i++){
+      await new Promise(done=>setTimeout(done,100))
+      if(watch[item.tab]!==item) return
+    }
+    if(watch[item.tab]!==item) return
+    ;[{result:seen}]=await within(chrome.scripting.executeScript({target:{tabId:item.tab},world:'ISOLATED',func:chatSeen,args:[item.vez]}),1500)
+  }catch{}
+  finally{item.settling=false}
+  if(watch[item.tab]!==item) return
+  if(seen?.on!==true) return moved(item,typeof seen?.why==='string'?seen.why:'pagina',seen?.touched===true)
+  if(changed[item.target]?.why==='vendo'){delete changed[item.target];paint();keep()}
 }
 // 0.2.9. A caixa mudou depois do "Pronto". A Ponte só conta o que viu, não escreve de novo e não confirma envio nenhum.
 // A decisão continua com o Gustavo: a caixa pode ter esvaziado porque ele enviou, porque apagou ou porque o texto se perdeu.
@@ -596,14 +637,15 @@ chrome.runtime?.onMessage?.addListener((message,sender,reply)=>{
 })
 chrome.tabs.onRemoved.addListener(id=>{
   if(aims[id]) ended(aims[id],'conversa')
-  if(watch[id]){delete watch[id];keep()}
+  // 0.2.12: a aba que tinha o texto conferido fechou. O "Pronto" vira aviso.
+  if(watch[id]) moved(watch[id],'fechou',false)
   check()
 })
 chrome.tabs.onUpdated.addListener((id,change)=>{
   // 0.2.5: a página que esperava o clique carregou de novo. O pedido acabou junto com ela.
   if(change.status==='loading'&&aims[id]) ended(aims[id],'pagina')
-  // A página carregou de novo com um texto conferido esperando o envio: ele saiu da tela.
-  if(change.status==='loading'&&watch[id]) moved(watch[id],'pagina',false)
+  // A aba de um texto conferido avisou que está carregando. A Ponte confere com a página antes de dizer o que houve.
+  if(change.status==='loading'&&watch[id]) settle(watch[id])
   if(change.status==='complete'||change.url) check()
 })
 check()
