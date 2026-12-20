@@ -20,7 +20,7 @@ const first='[Ponte · Guilherme (ChatGPT) para Ronan (Claude) · repassado pelo
 // A segunda só muda um número: 300 vira 30.
 const second=first.replace('Pescar 300','Pescar 30')
 // Trocas pequenas que um editor defeituoso poderia fazer. Nenhuma pode ser aceita como texto correto.
-const damage=[['-3,00','300'],['-3,00','3,00'],['-3,00','-300'],['1.000','1000'],['+5','5'],['Pescar 300','Pescar 30'],['2*3','23']]
+const damage=[['-3,00','300'],['-3,00','3,00'],['-3,00','-300'],['1.000','1000'],['+5','5'],['Pescar 300','Pescar 30'],['2*3','23'],['saldo ficou','saldoficou'],['de ouro','de ou ro']]
 
 async function main(){
   const work=fs.mkdtempSync(path.join(deps,'caixa-'))
@@ -36,7 +36,7 @@ async function main(){
     need('esbuild').buildSync({entryPoints:[path.join(work,'entrada.js')],bundle:true,outfile:path.join(work,'pacote.js'),logLevel:'error'})
     // A página monta a caixa pedida no endereço (#tipo) e sempre traz caixas de notas à vista, depois da caixa de mensagem.
     fs.writeFileSync(path.join(work,'pagina.html'),`<!doctype html><meta charset="utf-8"><body style="margin:20px">
-      <div style="height:120px">histórico da conversa</div>
+      <div id="historico" style="height:120px">histórico da conversa</div>
       <textarea style="display:none">caixa escondida</textarea>
       <div contenteditable="true" style="width:80px;height:20px">busca</div>
       <div id="host" style="width:600px;min-height:40px;border:1px solid"></div>
@@ -51,7 +51,7 @@ async function main(){
       if(kind==='claude') window.inside=window.tiptap(host)
       if(kind==='gpt'){const box=add(host,'div','min-height:40px');box.id='prompt-textarea';window.inside=window.pm(box)}
       if(kind==='gpt-antigo'){const box=add(host,'textarea','width:600px;height:60px');box.id='prompt-textarea';window.inputs=0;box.addEventListener('input',()=>window.inputs++);window.inside=()=>box.value}
-      if(kind==='duas'){const a=window.tiptap(host),b=window.tiptap(host2);window.inside=()=>a()+b()}
+      if(kind==='duas'){const a=window.tiptap(host),b=window.tiptap(host2);window.inside=()=>a()+b();window.one=a;window.two=b}
       if(kind.startsWith('defeito')){
         // Editor de mentira que aceita a colagem mas troca um pedaço do texto.
         const [from,to]=JSON.parse(decodeURIComponent(kind.slice(8)))
@@ -78,7 +78,12 @@ async function main(){
         assert.equal(reply.exceptionDetails,undefined,JSON.stringify(reply.exceptionDetails))
         return reply.result.value
       }
-      return {page,write}
+      const aim=async()=>{
+        const expression='('+ctx.chatAim.toString()+')(location.origin,location.pathname)'
+        if(world==='MAIN') return page.evaluate(expression)
+        return (await cdp.send('Runtime.evaluate',{contextId,expression,returnByValue:true})).result.value
+      }
+      return {page,write,aim}
     }
     try{
       for(const world of ['ISOLATED','MAIN']){
@@ -126,6 +131,30 @@ async function main(){
           await page.close()
         }
         console.log('ok texto alterado      ',world.padEnd(9),damage.map(pair=>pair.join('→')).join('  '))
+        // 6. 0.2.4: quando a escolha automática recusa, o Gustavo aponta a caixa com um clique e só ela recebe o texto.
+        {
+          const {page,write,aim}=await open('duas',world)
+          assert.deepEqual(await write(first,'claude'),{ok:false,changed:false,how:'mais de uma caixa'})
+          assert.equal(await aim(),'armada')
+          // Clique fabricado por script não marca a caixa. Clique de verdade fora de caixa de texto também não.
+          await page.evaluate(()=>document.querySelector('#host .ProseMirror').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,composed:true})))
+          await page.click('#historico')
+          assert.equal(await page.evaluate('document.querySelectorAll("[data-ponte-caixa]").length'),0)
+          await page.click('#host .ProseMirror')
+          assert.equal(await page.evaluate('document.querySelector("#host .ProseMirror").hasAttribute("data-ponte-caixa")'),true)
+          assert.equal(await page.evaluate('!!document.getElementById("ponte-moldura")'),true)
+          const reply=await write(first,'claude')
+          assert.equal(reply.ok,true,'caixa apontada '+world+': '+JSON.stringify(reply))
+          const got=await page.evaluate('window.one()')
+          assert.ok(exact(got)===exact(first)||soft(got)===soft(first),'caixa apontada '+world+': o texto não bate')
+          assert.equal(await page.evaluate('window.two()+window.notes()'),'','caixa apontada '+world+': escreveu fora da caixa clicada')
+          // Duas marcas na página, por qualquer motivo: a marca deixa de valer e a escolha automática volta a recusar.
+          await page.evaluate(()=>document.querySelector('#host2 .ProseMirror').setAttribute('data-ponte-caixa','1'))
+          assert.deepEqual(await write(second,'claude'),{ok:false,changed:false,how:'mais de uma caixa'})
+          assert.equal(await page.evaluate('window.two()+window.notes()'),'')
+          await page.close()
+        }
+        console.log('ok caixa apontada      ',world.padEnd(9),'só a caixa clicada recebe o texto')
       }
     }finally{await browser.close()}
   }finally{fs.rmSync(work,{recursive:true,force:true})}

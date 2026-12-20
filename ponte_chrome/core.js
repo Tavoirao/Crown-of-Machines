@@ -34,15 +34,22 @@ async function chatWrite(text, kind, origin, path) {
   const same=()=>!origin||(location.origin===origin&&location.pathname===path)
   const lost={ok:false,changed:false,how:'perdida'}
   if(!same()) return lost
-  // 0.2.3: só escreve na caixa de mensagem conhecida de cada site, e só se houver exatamente uma à vista.
-  // Qualquer outra caixa da página (notas, busca, editor de documento) fica de fora. Na dúvida, não escreve.
-  const where={gpt:'#prompt-textarea',claude:'.ProseMirror[contenteditable="true"]'}[kind]
-  if(!where) return {ok:false,changed:false,how:'sem caixa'}
   const shown=e=>{const r=e.getBoundingClientRect();return r.width>120&&r.height>8&&getComputedStyle(e).visibility!=='hidden'}
-  const boxes=[...document.querySelectorAll(where)].filter(e=>shown(e)&&!e.readOnly&&!e.disabled&&(e.matches('textarea')||e.isContentEditable))
-  if(boxes.length!==1) return {ok:false,changed:false,how:boxes.length?'mais de uma caixa':'sem caixa'}
-  const box=boxes[0]
-  if(kind==='claude'){
+  const usable=e=>shown(e)&&!e.readOnly&&!e.disabled&&(e.matches('textarea')||e.isContentEditable)
+  // 0.2.4: a caixa que o Gustavo apontou com um clique nesta página (chatAim) vale mais que a escolha automática.
+  const pointed=[...document.querySelectorAll('[data-ponte-caixa]')].filter(usable)
+  const chosen=pointed.length===1
+  let box=chosen?pointed[0]:null
+  if(!box){
+    // 0.2.3: escolha automática. Só a caixa de mensagem conhecida de cada site, e só se houver exatamente uma à vista.
+    // Qualquer outra caixa da página (notas, busca, editor de documento) fica de fora. Na dúvida, não escreve.
+    const where={gpt:'#prompt-textarea',claude:'.ProseMirror[contenteditable="true"]'}[kind]
+    if(!where) return {ok:false,changed:false,how:'sem caixa'}
+    const boxes=[...document.querySelectorAll(where)].filter(usable)
+    if(boxes.length!==1) return {ok:false,changed:false,how:boxes.length?'mais de uma caixa':'sem caixa'}
+    box=boxes[0]
+  }
+  if(kind==='claude'&&!chosen){
     const region=box.closest('[aria-label],[data-testid],aside,dialog,[role="dialog"]')
     const description=[box.getAttribute('aria-label'),box.getAttribute('data-testid'),region?.getAttribute('aria-label'),region?.getAttribute('data-testid')].join(' ')
     if(/\b(notes?|notas?|bloco|search|busca|documento|document|artifact|artefato)\b/i.test(description)||box.closest('aside,dialog,[role="dialog"]'))return {ok:false,changed:false,how:'sem caixa'}
@@ -100,4 +107,34 @@ async function chatWrite(text, kind, origin, path) {
     setTimeout(()=>frame.remove(),5000)
   }
   return {ok,changed,how}
+}
+
+// 0.2.4. Executada na aba de chat quando a escolha automática da caixa não deu certo. Não escreve nada.
+// Espera o próximo clique de verdade do Gustavo dentro de uma caixa de texto e marca essa caixa como a caixa de mensagem desta página.
+// Clique gerado por script não conta. A marca vale até a página recarregar, a caixa sumir ou a conversa ser vinculada de novo.
+function chatAim(origin, path) {
+  if(location.origin!==origin || location.pathname!==path) return 'perdida'
+  const TAG='data-ponte-caixa',EDIT='[contenteditable="true"],[contenteditable="plaintext-only"],textarea'
+  for(const stale of document.querySelectorAll('['+TAG+']')) stale.removeAttribute(TAG)
+  if(globalThis.__ponteMira) return 'armada'
+  globalThis.__ponteMira=true
+  const aim=event=>{
+    const spot=event.composedPath?.()[0]||event.target
+    const hit=event.isTrusted&&spot instanceof Element?spot.closest(EDIT):null
+    if(!hit||hit.readOnly||hit.disabled) return
+    document.removeEventListener('pointerdown',aim,true)
+    globalThis.__ponteMira=false
+    for(const stale of document.querySelectorAll('['+TAG+']')) stale.removeAttribute(TAG)
+    hit.setAttribute(TAG,'1')
+    const r=hit.getBoundingClientRect(),line=document.createElement('div')
+    document.getElementById('ponte-moldura')?.remove()
+    line.id='ponte-moldura'
+    line.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;border-radius:12px;border:5px solid #7ff0c0;left:'+
+      (r.left-6)+'px;top:'+(r.top-6)+'px;width:'+(r.width+12)+'px;height:'+(r.height+12)+'px'
+    document.body.append(line)
+    setTimeout(()=>line.remove(),5000)
+    try{chrome.runtime.sendMessage({ponte:'caixa'}).catch(()=>{})}catch{}
+  }
+  document.addEventListener('pointerdown',aim,true)
+  return 'armada'
 }

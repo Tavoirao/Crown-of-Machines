@@ -32,10 +32,11 @@ async function main(){
     need('esbuild').buildSync({entryPoints:[path.join(work,'entrada.js')],bundle:true,outfile:path.join(work,'pacote.js'),logLevel:'error'})
     const bundle=fs.readFileSync(path.join(work,'pacote.js'),'utf8').replace(/<\/script/g,'<\\/script')
     const fake=kind=>({contentType:'text/html; charset=utf-8',body:`<!doctype html><meta charset="utf-8"><title>${kind}</title><body style="margin:20px">
-      <div style="height:200px">conversa de mentira</div><div id="host" style="width:600px;min-height:40px;border:1px solid"></div><textarea id="notas" style="width:600px;height:60px"></textarea>
+      <div style="height:200px">conversa de mentira</div><div id="host" style="width:600px;min-height:40px;border:1px solid"></div><textarea id="notas" style="width:600px;height:60px"></textarea><div id="host2" style="width:600px;min-height:40px;border:1px dashed"></div>
       <script>${bundle}</script><script>
       const host=document.getElementById('host')
-      if('${kind}'==='claude') window.inside=window.tiptap(host)
+      window.other=()=>''
+      if('${kind}'==='claude'){window.inside=window.tiptap(host);window.other=window.tiptap(document.getElementById('host2'))}
       else{const box=document.createElement('div');box.id='prompt-textarea';box.style.minHeight='40px';host.append(box);window.inside=window.pm(box)}
       </script>`})
     const {chromium}=need('playwright')
@@ -61,14 +62,20 @@ async function main(){
       await panel.click(button)
       await panel.waitForFunction(source=>new RegExp(source).test(document.getElementById('status').textContent),pattern.source,{timeout:8000})
     }
+    const until=pattern=>panel.waitForFunction(source=>new RegExp(source).test(document.getElementById('status').textContent),pattern.source,{timeout:8000})
     const copy=async text=>{await panel.bringToFront();await panel.evaluate(value=>navigator.clipboard.writeText(value),text)}
 
     const logged=async()=>((await panel.evaluate(()=>chrome.storage.local.get('log'))).log||[]).length
     const send=page=>page.evaluate('window.inside.clear()')   // faz de conta que Gustavo enviou: a caixa esvazia
     const toR='[Ponte · Guilherme (ChatGPT) para Ronan (Claude) · repassado pelo Gustavo]'
     const toG='[Ponte · Ronan (Claude) para Guilherme (ChatGPT) · repassado pelo Gustavo]'
+    // Na página de mentira do Claude há dois editores do mesmo tipo: a caixa de mensagem e um campo de notas.
+    // A escolha automática recusa. A Ponte pede o clique, e só a caixa clicada recebe o texto.
     await copy(fromG)
-    await press('#g2r',/caixa do Ronan.*ENVIEI/)
+    await press('#g2r',/clique uma vez dentro da caixa de mensagem do Ronan/)
+    assert.equal(await claude.evaluate('window.inside()+window.other()'),'')
+    await claude.click('#host .ProseMirror')
+    await until(/caixa do Ronan.*ENVIEI/)
     assert.equal(key(await claude.evaluate('window.inside()')),key(toR+fromG))
     assert.equal(await gpt.evaluate('window.inside()'),'')
     assert.equal(await claude.evaluate('document.visibilityState'),'visible')
@@ -125,7 +132,7 @@ async function main(){
     console.log('ok a espera sobreviveu a recarregar, ENVIEI NOS DOIS:',await status())
 
     // As caixas de notas das páginas de mentira ficam depois da caixa de mensagem e nunca podem ser preenchidas.
-    for(const page of [gpt,claude]) assert.equal(await page.evaluate('document.getElementById("notas").value'),'')
+    for(const page of [gpt,claude]) assert.equal(await page.evaluate('document.getElementById("notas").value+window.other()'),'')
     const {log}=await panel.evaluate(()=>chrome.storage.local.get('log'))
     assert.deepEqual(log.map(m=>[m.de,m.para,m.painel]),[['guilherme','ronan',false],['ronan','guilherme',false],['gustavo','os dois',false]])
     assert.equal(log[0].texto,fromG)

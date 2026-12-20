@@ -1,6 +1,6 @@
-# Crown Ponte 0.2.3.1
+# Crown Ponte 0.2.4
 
-Esta revisão independente parte da [Ponte 0.2.3](https://github.com/Tavoirao/Crown-of-Machines/commit/fb42e4844a4329a88dd9beb2a81b95dee11fc45a). Mantém o envio manual nas duas conversas. A confirmação no botão **Enviei** controla o registro.
+A 0.2.4 é a 0.2.3.1 do Guilherme mais um ponto do Ronan: quando a Ponte não tem certeza de qual é a caixa de mensagem, ela não escreve e pede que o Gustavo aponte a caixa com um clique. A 0.2.3.1, revisão independente, parte da [Ponte 0.2.3](https://github.com/Tavoirao/Crown-of-Machines/commit/fb42e4844a4329a88dd9beb2a81b95dee11fc45a). Mantém o envio manual nas duas conversas. A confirmação no botão **Enviei** controla o registro.
 
 ## Configuração
 
@@ -11,6 +11,7 @@ Esta revisão independente parte da [Ponte 0.2.3](https://github.com/Tavoirao/Cr
 ## Repassar um texto
 
 - Copie a resposta desejada e escolha a direção no painel. Confira o campo e o texto na aba de destino. A moldura verde indica que a cópia passou pela comparação. Uma moldura laranja indica divergência.
+- Se a Ponte pedir, clique uma vez dentro da caixa de mensagem daquele chat. Ela marca a caixa, mostra a moldura verde e põe o texto nela em seguida. Isso acontece quando não há uma caixa conhecida à vista ou quando há mais de uma. Depois disso, a caixa apontada vale para os próximos repasses naquela página. Para apontar outra, clique de novo no ícone da Ponte naquela aba.
 - Envie no chat. Volte ao painel e clique em **Enviei** para registrar. Se desistir, escolha **Não enviei** e retire o texto que ainda estiver na caixa do chat.
 - Para falar com ambos, escreva no painel e escolha **Gustavo → os dois**. Confira e envie em cada chat antes de confirmar os dois envios.
 - Se uma aba mudar ou fechar, confira os destinos separadamente. Vincule de novo a conversa perdida. Preserve rascunhos que queira utilizar depois. O preenchimento automático pode ser desligado.
@@ -28,6 +29,10 @@ Se a gravação local falhar após a confirmação, **Concluir registro local** 
 Os 13 testes adicionais e os 22 cenários da interface passaram, assim como a integração com o servidor local. Os ensaios no Chrome usaram mensagens fictícias, os editores ProseMirror e Tiptap, um perfil temporário e área de transferência simulada.
 
 Os seletores das páginas reais, o clique no ícone e o foco no painel lateral real ainda não foram validados. Um editor genérico sem identificação pode se parecer com o do chat. Sempre confira o destino antes de enviar.
+
+Na 0.2.4, os 13 testes adicionais continuam passando. A interface simulada tem 24 situações, com o pedido de clique e a continuação da entrega. No Chrome for Testing, `teste_caixa.cjs` e `teste_chrome.cjs` cobrem uma página com a caixa de mensagem e um campo de notas do mesmo tipo de editor: nada é escrito antes do clique, clique gerado por script não conta, e só a caixa clicada recebe o texto.
+
+Limite que continua: se a única caixa à vista for um editor genérico sem identificação, a escolha automática ainda pode aceitá-lo. Por isso a moldura mostra onde o texto entrou, e quem envia é sempre o Gustavo.
 
 ## Histórico e testes
 
