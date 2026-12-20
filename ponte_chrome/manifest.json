@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Crown of Machines • Ponte",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "minimum_chrome_version": "116",
   "description": "Repasse entre as conversas originais a cada clique do juiz, com registro local e, se quiser, no painel.",
   "permissions": ["activeTab", "scripting", "sidePanel", "storage", "clipboardRead", "clipboardWrite"],

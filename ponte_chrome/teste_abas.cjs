@@ -1,7 +1,7 @@
-// Simula a interface da Ponte 0.2.12. Não abre o Chrome nem os chats.
+// Simula a interface da Ponte 0.2.13. Não abre o Chrome nem os chats.
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict')
 const session={},local={},tabs={}
-let updated=()=>{},removed=()=>{}
+let updated=()=>{},removed=()=>{},replaced=()=>{}
 let changed=()=>{},blocked=false,mute=false,heard=async()=>{}
 function bind(key,href,doc='doc'){
   const u=new URL(href)
@@ -20,7 +20,7 @@ const chrome={
     session:{get:async()=>session,clear:async()=>{for(const key in session) delete session[key]}},
     local:{get:async()=>structuredClone(local),set:async value=>{Object.assign(local,structuredClone(value))},remove:async keys=>{for(const key of [].concat(keys)) delete local[key]}}},
   windows:{getCurrent:async()=>({id:1})},
-  tabs:{onRemoved:{addListener(listener){removed=listener}},onUpdated:{addListener(listener){updated=listener}},get:async id=>tabs[id],update:async id=>{opened.push(id);return {active:true}}},
+  tabs:{onRemoved:{addListener(listener){removed=listener}},onReplaced:{addListener(listener){replaced=listener}},onUpdated:{addListener(listener){updated=listener}},get:async id=>tabs[id],update:async id=>{opened.push(id);return {active:true}}},
   scripting:{executeScript:async({target,func,args,world})=>{
     // Tudo o que mexe na página do chat roda no contexto da extensão, nunca no da página.
     if(func.name!=='localRoom') assert.equal(world,'ISOLATED',func.name)
@@ -36,8 +36,10 @@ const chrome={
 const navigator={clipboard:{readText:async()=>{if(blocked) throw Error('sem permissão');return clip},writeText:async text=>{if(mute) throw Error('sem permissão');clip=text}}}
 const tick=()=>new Promise(done=>setTimeout(done,10))
 // O prazo de 10 minutos do painel não corre de verdade no teste: fica guardado aqui para ser disparado à mão.
-const deadlines=[]
-const timer=(run,ms,...rest)=>ms>=5000?(deadlines.push(run),{unref(){}}):setTimeout(run,ms,...rest)
+const deadlines=[],beats=[]
+// A batida de 1 segundo do painel também não corre sozinha: cada uma fica guardada para o teste dar na hora que quiser.
+// Os limites de espera de uma resposta (1,5 a 2 segundos) não são agendados: no teste as respostas são imediatas.
+const timer=(run,ms,...rest)=>ms>=5000?(deadlines.push(run),{unref(){}}):ms===1000?(beats.push(run),{unref(){}}):ms>=900?{unref(){}}:setTimeout(run,ms,...rest)
 // Abre a Ponte do zero, como quando o painel lateral é aberto.
 async function boot(){
   const elements={}
@@ -712,15 +714,122 @@ async function test(){
   assert.deepEqual(probes,[{tab:'claude',vez:'p6'}]);assert.match(status(),/^Ficou uma mensagem sem confirmar, de Guilherme/)
   await el('no').onclick()
   fits=()=>fine;sight=()=>({on:true})
-  // 33. A conversa baixada traz hora, autor e destino de cada mensagem.
+  // 33. Casos da revisão da 0.2.12.
+  // a) O navegador descarrega a aba de um texto conferido. O "Pronto" vira aviso na hora, nas duas formas em que o Chrome conta isso.
+  for(const how of ['mesmo número','número trocado']){
+    fits=()=>({...fine,vez:'d1'})
+    clip='Resposta conferida, e depois o navegador descarrega a aba ('+how+').'
+    await el('g2r').onclick()
+    assert.match(status(),/^Pronto\./,how)
+    if(how==='mesmo número') updated('claude',{discarded:true,status:'unloaded'})
+    else replaced('aba-nova','claude')
+    await tick()
+    assert.match(status(),/^O navegador descarregou a aba do Ronan depois que eu escrevi, e eu parei de acompanhar a caixa\. Se você já tinha enviado, clique em ENVIEI/,how)
+    assert.doesNotMatch(status(),/Pronto\.|O texto está na caixa/,how)
+    assert.deepEqual(eye(),{avisos:{claude:{why:'suspensa',touched:false}},vigias:{}},how)
+    ;({el,ctx}=await boot())
+    assert.match(status(),/^O navegador descarregou a aba do Ronan.*Ficou uma mensagem sem confirmar, de Guilherme/,how)
+    await el('no').onclick()
+  }
+  // b) Mensagem para os dois, e o chat do Ronan é vinculado a outra aba. Só a vigia do Ronan acaba, com aviso. A do Guilherme continua.
+  el('mine').value='Mensagem para os dois, e depois o chat do Ronan é vinculado a outra aba.'
+  fits=(world,tab)=>({...fine,vez:tab==='gpt'?'vg':'vc'})
+  disarms.length=0
+  await el('both').onclick()
+  const before=session.claude
+  session.claude={...before,id:'claude-2'};tabs['claude-2']=tabs.claude
+  changed({claude:{oldValue:before,newValue:session.claude}},'session');await tick()
+  assert.match(status(),/^A conversa do Ronan foi vinculada de novo depois que eu escrevi, e eu parei de acompanhar a caixa\. As conversas vinculadas mudaram/)
+  assert.doesNotMatch(status(),/caixa do Guilherme|já está na caixa/)
+  assert.deepEqual(disarms,['claude']);assert.deepEqual(eye(),{avisos:{claude:{why:'vinculo'}},vigias:{gpt:{tab:'gpt',vez:'vg'}}})
+  // A vigia do Guilherme segue valendo: o aviso dela entra junto com o do Ronan.
+  await told('gpt','vg','vazia',true)
+  assert.match(status(),/^A caixa do Guilherme ficou vazia depois que eu escrevi\. A conversa do Ronan foi vinculada de novo/)
+  // Reaberto, os dois destinos continuam identificados.
+  probes.length=0
+  ;({el,ctx}=await boot())
+  assert.deepEqual(probes,[])
+  assert.match(status(),/^A caixa do Guilherme ficou vazia depois que eu escrevi\. A conversa do Ronan foi vinculada de novo depois que eu escrevi, e eu parei de acompanhar a caixa\. Ficou uma mensagem sem confirmar, de Gustavo/)
+  await el('no').onclick()
+  session.claude=before;delete tabs['claude-2']
+  changed({claude:{oldValue:{...before,id:'claude-2'},newValue:before}},'session');await tick()
+  // c) Desvincular tudo com uma mensagem à espera: as duas vigias acabam, e os dois avisos ficam.
+  el('mine').value='Mensagem para os dois, e depois as abas são desvinculadas.'
+  await el('both').onclick()
+  const links={gpt:session.gpt,claude:session.claude}
+  await el('reset').onclick()
+  assert.match(status(),/^A conversa do Guilherme foi vinculada de novo.*A conversa do Ronan foi vinculada de novo.*Abas desvinculadas/)
+  assert.deepEqual(eye(),{avisos:{gpt:{why:'vinculo'},claude:{why:'vinculo'}},vigias:{}})
+  Object.assign(session,links)
+  changed({gpt:{newValue:links.gpt},claude:{newValue:links.claude}},'session');await tick()
+  await el('no').onclick()
+  // d) A batida do painel (medição longa da revisão da 0.2.12: aba escondida há mais de 5 minutos avisa com quase 1 minuto de atraso).
+  // O painel pergunta à página a cada segundo, e a resposta vale como aviso, sem depender do temporizador da página.
+  // (O painel é aberto de novo aqui para a batida começar do zero: nas situações anteriores as batidas ficaram guardadas sem ser dadas.)
+  ;({el,ctx}=await boot())
+  fits=()=>({...fine,vez:'b1'})
+  clip='Resposta conferida numa aba que ficou escondida muito tempo.'
+  beats.length=0
+  await el('g2r').onclick()
+  assert.equal(beats.length,1);assert.match(status(),/^Pronto\./)
+  sight=()=>({on:true})
+  probes.length=0
+  await beats.shift()()
+  assert.deepEqual(probes,[{tab:'claude',vez:'b1'}]);assert.match(status(),/^Pronto\./);assert.equal(beats.length,1)
+  // A caixa esvaziou, e o aviso da página ainda não veio. Na batida seguinte o painel fica sabendo.
+  sight=()=>({on:false,why:'vazia',touched:false})
+  await beats.shift()()
+  assert.match(status(),/^Atenção: a caixa do Ronan ficou vazia depois que eu escrevi, sem toque registrado na página\./);assert.doesNotMatch(status(),/Pronto\./)
+  // Sem caixa sendo olhada, a batida para. O aviso atrasado da página não muda mais nada.
+  assert.equal(beats.length,0)
+  const late=status()
+  await told('claude','b1','vazia',false)
+  assert.equal(status(),late)
+  await el('no').onclick()
+  // e) A página para de responder. Dois silêncios não bastam; no terceiro seguido a Ponte diz que parou de acompanhar.
+  clip='Resposta conferida numa aba que parou de responder.'
+  await el('g2r').onclick()
+  sight=()=>{throw Error('sem resposta')}
+  await beats.shift()();await beats.shift()()
+  assert.match(status(),/^Pronto\./)
+  sight=()=>({on:true})
+  await beats.shift()()
+  sight=()=>{throw Error('sem resposta')}
+  await beats.shift()();await beats.shift()()
+  assert.match(status(),/^Pronto\./)
+  await beats.shift()()
+  assert.match(status(),/^Não estou mais acompanhando a caixa do Ronan\. Olhe a caixa antes de decidir\.$/)
+  assert.equal(beats.length,0)
+  await el('no').onclick()
+  // f) A página responde que a vigia não está mais lá (carregou de novo sem o painel ter sido avisado).
+  clip='Resposta conferida numa página que carregou de novo sem aviso.'
+  await el('g2r').onclick()
+  sight=()=>({on:false})
+  await beats.shift()()
+  assert.match(status(),/^A página do Ronan carregou de novo ou mudou de endereço depois que eu escrevi, e eu parei de acompanhar a caixa\./)
+  await el('no').onclick()
+  // g) Vigia retomada ao reabrir: a batida volta junto.
+  clip='Resposta conferida, painel reaberto, e a batida continua.'
+  await el('g2r').onclick()
+  sight=()=>({on:true})
+  beats.length=0
+  ;({el,ctx}=await boot())
+  assert.equal(beats.length,1)
+  sight=()=>({on:false,why:'outro',touched:true})
+  await beats.shift()()
+  assert.match(status(),/^A caixa do Ronan ficou com um texto diferente do que eu pus depois que eu escrevi\..*Ficou uma mensagem sem confirmar/)
+  await el('no').onclick()
+  beats.length=0
+  fits=()=>fine;sight=()=>({on:true})
+  // 34. A conversa baixada traz hora, autor e destino de cada mensagem.
   const text=ctx.transcript(log())
   assert.match(text,/GUILHERME \(ChatGPT\) → RONAN \(Claude\)/);assert.match(text,/GUSTAVO → OS DOIS/);assert.match(text,/também no diário do painel/)
-  // 34. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
+  // 35. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
   tabs.claude.url='https://claude.ai/chat/3'
   seen=writes.length
   clip='Sétima resposta, que não deve sair porque a aba mudou.'
   await el('g2r').onclick()
   assert.equal(writes.length,seen);assert.match(status(),/Falta vincular/);assert.ok(!shown('yes'))
-  console.log('OK: 34 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
+  console.log('OK: 35 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})

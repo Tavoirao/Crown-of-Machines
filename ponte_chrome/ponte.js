@@ -21,14 +21,50 @@ const GONE={
   pagina:name=>'A página do '+name+' carregou de novo ou mudou de endereço depois que eu escrevi, e eu parei de acompanhar a caixa.',
   conversa:name=>'A aba do '+name+' saiu da conversa depois que eu escrevi, e eu parei de acompanhar a caixa.',
   prazo:name=>'Parei de acompanhar a caixa do '+name+' depois de 10 minutos.',
-  parou:name=>'Parei de acompanhar a caixa do '+name+'.'}
+  parou:name=>'Parei de acompanhar a caixa do '+name+'.',
+  // 0.2.13, revisão da 0.2.12: o navegador descarregou a aba (para poupar memória, por exemplo), ou a conversa foi vinculada de novo.
+  suspensa:name=>'O navegador descarregou a aba do '+name+' depois que eu escrevi, e eu parei de acompanhar a caixa.',
+  vinculo:name=>'A conversa do '+name+' foi vinculada de novo depois que eu escrevi, e eu parei de acompanhar a caixa.'}
 // O "Pronto" só fica na tela enquanto a Ponte está de fato olhando a caixa. A página avisa quando para de olhar.
 // Este prazo é a garantia do lado do painel: se em 10 minutos não chegou aviso nenhum (página travada, aba descartada, aviso perdido),
 // o próprio painel dá a vigia por encerrada.
 const LIMIT=600000,GRACE=5000
 function guard(item){
   setTimeout(()=>{if(watch[item.tab]===item) moved(item,'prazo',false)},Math.max(0,item.ate-Date.now())+GRACE)?.unref?.()
+  beat()
 }
+// 0.2.13. A batida do painel. Numa aba escondida o navegador espaça os temporizadores da página: no começo, um por segundo;
+// depois de uns 5 minutos, a revisão da 0.2.12 mediu avisos com cerca de 50 segundos de atraso. O painel, que está à vista, não passa por isso.
+// Então, enquanto houver caixa sendo olhada, é o painel que pede à página uma conferência por segundo (chatSeen), e a resposta vale como aviso.
+// Três pedidos seguidos sem resposta, e a Ponte diz que parou de acompanhar aquela caixa. Cobre também a página que some sem avisar.
+const BEAT=1000
+let beating=false
+function beat(){
+  if(beating||!Object.keys(watch).length) return
+  beating=true
+  setTimeout(async()=>{
+    beating=false
+    await pulse()
+    beat()
+  },BEAT)?.unref?.()
+}
+async function pulse(){
+  await Promise.all(Object.values(watch).map(async item=>{
+    // Com a aba carregando, quem pergunta é a conferência de carregamento (settle).
+    if(item.settling) return
+    let seen,answered=false
+    try{[{result:seen}]=await within(chrome.scripting.executeScript({target:{tabId:item.tab},world:'ISOLATED',func:chatSeen,args:[item.vez]}),2000);answered=true}catch{}
+    if(watch[item.tab]!==item||item.settling) return
+    if(!answered){
+      if((item.mute=(item.mute||0)+1)>=3) moved(item,'cego',false)
+      return
+    }
+    item.mute=0
+    if(seen?.on!==true) moved(item,typeof seen?.why==='string'?seen.why:'pagina',seen?.touched===true)
+  }))
+}
+// Quando o painel volta a ficar à vista, confere na hora, sem esperar a próxima batida.
+document.addEventListener?.('visibilitychange',()=>{if(document.visibilityState==='visible') pulse()})
 // O aviso conta só o que foi visto na caixa. "Sem toque registrado" é o que o navegador registrou naquela página, não quem mudou a caixa.
 // Na mensagem para os dois, o aviso de uma caixa não diz para clicar em ENVIEI: a confirmação ali vale pelos dois chats.
 function fact(key,duo){
@@ -160,7 +196,7 @@ function transcript(log){
   const two=n=>String(n).padStart(2,'0')
   const stamp=t=>{const d=new Date(t);return two(d.getDate())+'/'+two(d.getMonth()+1)+'/'+d.getFullYear()+' '+two(d.getHours())+':'+two(d.getMinutes())+':'+two(d.getSeconds())}
   const names={guilherme:'GUILHERME (ChatGPT)',ronan:'RONAN (Claude)',gustavo:'GUSTAVO','os dois':'OS DOIS'}
-  const head='CROWN OF MACHINES · PONTE 0.2.12 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
+  const head='CROWN OF MACHINES · PONTE 0.2.13 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
     '\nCada entrada contém a cópia original confirmada no botão ENVIEI. Edições feitas no chat não entram nesta cópia.'+
     '\nA Ponte não confere o envio: vale a confirmação dele. A hora é a da confirmação.'
   const body=log.map(m=>'['+stamp(m.t)+'] '+names[m.de]+' → '+names[m.para]+(m.painel?' · também no diário do painel':'')+'\n\n'+m.texto)
@@ -448,6 +484,7 @@ $('save').onclick=async()=>{
 $('reset').onclick=async()=>{
   await chrome.storage.session.clear()
   redo=pair=null;asked={};doubt=''
+  unbound(['gpt','claude'])
   await disarm()
   for(const id of ['again','other','manual']) show(id,false)
   $('manual').value=''
@@ -515,7 +552,10 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   const moved=changes.gpt||changes.claude
   if(moved){
     redo=pair=null;asked={}
-    disarm()
+    // 0.2.13: só a vigia do chat cujo vínculo mudou é encerrada, com aviso. A do outro chat continua olhando.
+    const gone=['gpt','claude'].filter(key=>changes[key])
+    unbound(gone)
+    disarm(undefined,['gpt','claude'].filter(key=>!gone.includes(key)))
     for(const id of ['again','other','manual']) show(id,false)
     $('manual').value=''
     closePaste()
@@ -525,11 +565,17 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   else if(pending&&pending.rooms&&(changes.guilherme||changes.ronan)) note('As salas do painel mudaram e ainda há uma mensagem à espera. Ela não vai entrar no diário novo. Diga se foi enviada: ENVIEI ou NÃO ENVIEI.')
   else if(changes.notice) note(changes.notice.newValue||'')
 })
+// 0.2.13. O vínculo de um chat mudou ou foi desfeito com uma mensagem à espera: a vigia daquela caixa vai ser encerrada.
+// Antes disso fica anotado, por chat, que a Ponte parou de acompanhar. Assim o destino continua identificado, também depois de reabrir o painel.
+function unbound(keys){
+  for(const item of Object.values(watch)) if(keys.includes(item.target)&&item.entry===pending) changed[item.target]={why:'vinculo'}
+}
 // Cancela os pedidos de clique que ainda estavam esperando e as vigias de caixa (todos, ou só os de um chat).
 // Chamado ao descartar, confirmar, desvincular e quando as conversas vinculadas mudam.
 // O registro sai da lista antes de qualquer espera: a partir daí o painel não atende um clique nem um aviso dele, mesmo que a página demore a ser avisada.
-async function disarm(only){
-  const live=[...Object.values(aims),...Object.values(watch)].filter(item=>!only||item.target===only)
+// spare: chats cuja vigia continua (0.2.13). Os pedidos de clique são cancelados de qualquer jeito.
+async function disarm(only,spare=[]){
+  const live=[...Object.values(aims),...Object.values(watch).filter(item=>!spare.includes(item.target))].filter(item=>!only||item.target===only)
   for(const item of live){
     if(aims[item.tab]===item) delete aims[item.tab]
     if(watch[item.tab]===item){
@@ -641,9 +687,17 @@ chrome.tabs.onRemoved.addListener(id=>{
   if(watch[id]) moved(watch[id],'fechou',false)
   check()
 })
+// 0.2.13: em algumas versões do Chrome, descarregar uma aba troca o número dela. A aba antiga deixa de existir para a Ponte.
+chrome.tabs.onReplaced?.addListener((added,removed)=>{
+  if(aims[removed]) ended(aims[removed],'conversa')
+  if(watch[removed]) moved(watch[removed],'suspensa',false)
+  check()
+})
 chrome.tabs.onUpdated.addListener((id,change)=>{
   // 0.2.5: a página que esperava o clique carregou de novo. O pedido acabou junto com ela.
   if(change.status==='loading'&&aims[id]) ended(aims[id],'pagina')
+  // 0.2.13: o navegador descarregou a aba de um texto conferido. A página e a vigia foram embora com ela.
+  if((change.discarded===true||change.status==='unloaded')&&watch[id]) moved(watch[id],'suspensa',false)
   // A aba de um texto conferido avisou que está carregando. A Ponte confere com a página antes de dizer o que houve.
   if(change.status==='loading'&&watch[id]) settle(watch[id])
   if(change.status==='complete'||change.url) check()

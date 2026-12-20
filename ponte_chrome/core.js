@@ -134,9 +134,12 @@ async function chatWrite(text, kind, origin, path) {
   const TOUCH=['pointerdown','keydown','beforeinput','input','paste','cut','drop','compositionstart']
   let on=true,touched=false
   const seen=event=>{if(event.isTrusted) touched=true}
+  // 0.2.13: quando a aba volta a ficar à vista, a vigia confere na hora, sem esperar o temporizador (que o navegador espaça em aba escondida).
+  const back=()=>{if(!document.hidden) peek()}
   const stop=()=>{
     on=false
     for(const type of TOUCH) document.removeEventListener(type,seen,true)
+    document.removeEventListener('visibilitychange',back)
     if(globalThis.__ponteVigia?.stop===stop) globalThis.__ponteVigia=null
   }
   // Uma conferência da caixa, agora. A vigia chama a cada 60 ms. Desde a 0.2.11, o painel reaberto também pede uma (chatSeen),
@@ -163,6 +166,7 @@ async function chatWrite(text, kind, origin, path) {
     if(on) setTimeout(look,60)?.unref?.()
   }
   for(const type of TOUCH) document.addEventListener(type,seen,true)
+  document.addEventListener('visibilitychange',back)
   // quit: a vigia é mandada parar de fora (chatDisarm). Se ainda estava olhando, avisa que parou. O painel que mandou parar já não espera esse aviso e o ignora.
   globalThis.__ponteVigia={stop,vez,peek,quit:()=>{if(on) tell('parou')}}
   setTimeout(look,60)?.unref?.()
