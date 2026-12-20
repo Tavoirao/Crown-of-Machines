@@ -1,4 +1,4 @@
-// Simula a interface da Ponte 0.2.9. Não abre o Chrome nem os chats.
+// Simula a interface da Ponte 0.2.10. Não abre o Chrome nem os chats.
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict')
 const session={},local={},tabs={}
 let updated=()=>{},removed=()=>{}
@@ -420,7 +420,7 @@ async function test(){
   await told('claude','outra-vigia','vazia',false)
   assert.match(status(),/Pronto\./)
   await told('claude','v1','vazia',false)
-  assert.match(status(),/Atenção: a caixa do Ronan ficou vazia depois que eu escrevi, sem você mexer na página.*NÃO ENVIEI/);assert.doesNotMatch(status(),/Pronto\.|O texto está na caixa/)
+  assert.match(status(),/Atenção: a caixa do Ronan ficou vazia depois que eu escrevi, sem toque registrado na página.*NÃO ENVIEI/);assert.doesNotMatch(status(),/Pronto\.|O texto está na caixa/)
   assert.equal(writes.length,seen+1);assert.equal(local.pending.texto,clip);assert.ok(shown('yes')&&shown('no'))
   // Um aviso só por vigia.
   el('status').textContent='recado de teste'
@@ -429,7 +429,7 @@ async function test(){
   await el('no').onclick()
   // Com um toque de verdade dele na página, o recado sai sem alarme e muda conforme o que foi visto.
   for(const [why,pattern] of [['vazia',/A caixa do Ronan ficou vazia depois que eu escrevi\. Se você enviou, clique em ENVIEI/],
-    ['outro',/A caixa do Ronan ficou com um texto diferente do que eu pus depois que eu escrevi\. Se foi você que mudou/],['trocada',/A caixa do Ronan foi trocada pela página depois que eu escrevi\. Olhe a caixa/]]){
+    ['outro',/A caixa do Ronan ficou com um texto diferente do que eu pus depois que eu escrevi\. Se foi você que mudou/],['trocada',/A caixa do Ronan sumiu ou foi trocada depois que eu escrevi\. Olhe a caixa/]]){
     clip='Resposta conferida, e depois a caixa '+why+' com toque do Gustavo.'
     await el('g2r').onclick()
     await told('claude','v1',why,true)
@@ -451,15 +451,74 @@ async function test(){
   assert.match(status(),/A página do Ronan carregou de novo depois que eu escrevi/)
   await el('no').onclick()
   fits=()=>fine
-  // 30. A conversa baixada traz hora, autor e destino de cada mensagem.
+  // 30. Casos da revisão da 0.2.9: avisos na mensagem para os dois e avisos que chegam com a Ponte ocupada.
+  // a) A caixa do Ronan muda enquanto a Ponte ainda preenche a do Guilherme. O aviso fica guardado,
+  // e o recado final não diz que o texto está na caixa do Ronan.
+  el('mine').value='Mensagem para os dois, com a caixa do Ronan mudando no meio do repasse.'
+  fits=(world,tab)=>{if(tab==='gpt') told('claude','vc','vazia',false);return {...fine,vez:tab==='claude'?'vc':'vg'}}
+  await el('both').onclick()
+  assert.match(status(),/^Atenção: a caixa do Ronan ficou vazia depois que eu escrevi, sem toque registrado na página\. Guilherme: já está na caixa, é só enviar\. Comece pelo Guilherme.*ENVIEI NOS DOIS\. Se em algum chat o texto sumiu sem você ter enviado, clique em NÃO ENVIEI e mande de novo\.$/)
+  assert.doesNotMatch(status(),/Ronan: já está na caixa|Se você enviou|Pronto\./)
+  // b) Depois muda a caixa do Guilherme. Os dois avisos ficam na tela, e nenhum dos dois chats aparece como pronto.
+  await told('gpt','vg','outro',true)
+  assert.match(status(),/^A caixa do Guilherme ficou com um texto diferente do que eu pus depois que eu escrevi\. Atenção: a caixa do Ronan ficou vazia depois que eu escrevi, sem toque registrado na página\. Comece pelo Guilherme/)
+  assert.doesNotMatch(status(),/já está na caixa|Se foi você|Se você enviou/)
+  // c) Outro recado qualquer não apaga os avisos.
+  await el('g2r').onclick()
+  assert.match(status(),/A caixa do Guilherme ficou com um texto diferente.*a caixa do Ronan ficou vazia.*Antes, diga se a mensagem anterior foi enviada/)
+  await el('other').onclick()
+  assert.match(status(),/A caixa do Guilherme ficou com um texto diferente.*a caixa do Ronan ficou vazia.*Agora é no chat do Ronan/)
+  assert.equal(local.pending.de,'gustavo');assert.ok(shown('yes')&&shown('no'))
+  // d) NÃO ENVIEI encerra a mensagem, e os avisos dela acabam junto. O repasse seguinte começa limpo.
+  size=log().length
+  await el('no').onclick()
+  assert.equal(log().length,size);assert.doesNotMatch(status(),/ficou vazia|texto diferente/)
+  fits=()=>({...fine,vez:'v2'})
+  clip='Resposta nova, depois de uma mensagem para os dois que teve avisos.'
+  await el('g2r').onclick()
+  assert.match(status(),/^Pronto\. O texto está na caixa do Ronan\. Confira e envie\. Depois de enviar, clique em ENVIEI aqui na Ponte\.$/)
+  await el('no').onclick()
+  // e) Um chat espera o clique na caixa e o outro, já preenchido, muda. O pedido de clique continua na tela junto com o aviso.
+  el('mine').value='Mensagem para os dois, com a caixa do Guilherme por apontar e a do Ronan mudando.'
+  fits=(world,tab)=>tab==='gpt'?none:{...fine,vez:'v3'}
+  aims.length=0
+  await el('both').onclick()
+  await told('claude','v3','trocada',false)
+  assert.match(status(),/^Atenção: a caixa do Ronan sumiu ou foi trocada depois que eu escrevi, sem toque registrado na página\. Guilherme: clique uma vez dentro da caixa de mensagem dele, em até 1 minuto/)
+  assert.doesNotMatch(status(),/Ronan: já está na caixa/)
+  // O Gustavo mostra a caixa do Guilherme. O recado novo afirma só a caixa do Guilherme, e o aviso do Ronan continua.
+  fits=()=>({...fine,vez:'v4'})
+  await tell('caixa','gpt',aims[0].token)
+  assert.match(status(),/a caixa do Ronan sumiu ou foi trocada.*Agora o texto está na caixa do Guilherme\. Confira e envie\./)
+  // Se a caixa do Guilherme também mudar, o "agora o texto está na caixa" some.
+  await told('gpt','v4','vazia',true)
+  assert.match(status(),/^A caixa do Guilherme ficou vazia depois que eu escrevi\. Atenção: a caixa do Ronan sumiu ou foi trocada/);assert.doesNotMatch(status(),/Agora o texto está na caixa|já está na caixa/)
+  await el('no').onclick()
+  // f) O aviso chega antes de a Ponte receber o resultado da escrita. Vale do mesmo jeito: nada de "Pronto".
+  fits=(world,tab)=>{told(tab,'v5','vazia',false);return {...fine,vez:'v5'}}
+  clip='Resposta numa caixa que mudou antes de o resultado da escrita chegar.'
+  await el('g2r').onclick()
+  assert.match(status(),/^Atenção: a caixa do Ronan ficou vazia depois que eu escrevi, sem toque registrado na página\. Olhe a caixa antes de enviar/);assert.doesNotMatch(status(),/Pronto\.|O texto está na caixa/)
+  assert.ok(shown('yes')&&shown('no'))
+  await el('no').onclick()
+  // Um aviso de outra vigia, chegado no meio da escrita, não vale para a escrita nova.
+  fits=(world,tab)=>{told(tab,'velho','vazia',false);return {...fine,vez:'v6'}}
+  clip='Resposta numa caixa que recebeu um aviso de outra vigia.'
+  await el('g2r').onclick()
+  assert.match(status(),/^Pronto\. O texto está na caixa do Ronan/)
+  await told('claude','v6','vazia',true)
+  assert.match(status(),/^A caixa do Ronan ficou vazia depois que eu escrevi\. Se você enviou, clique em ENVIEI\. Se não enviou, clique em NÃO ENVIEI\.$/)
+  await el('no').onclick()
+  fits=()=>fine
+  // 31. A conversa baixada traz hora, autor e destino de cada mensagem.
   const text=ctx.transcript(log())
   assert.match(text,/GUILHERME \(ChatGPT\) → RONAN \(Claude\)/);assert.match(text,/GUSTAVO → OS DOIS/);assert.match(text,/também no diário do painel/)
-  // 31. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
+  // 32. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
   tabs.claude.url='https://claude.ai/chat/3'
   seen=writes.length
   clip='Sétima resposta, que não deve sair porque a aba mudou.'
   await el('g2r').onclick()
   assert.equal(writes.length,seen);assert.match(status(),/Falta vincular/);assert.ok(!shown('yes'))
-  console.log('OK: 31 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
+  console.log('OK: 32 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})

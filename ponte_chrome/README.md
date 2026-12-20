@@ -1,6 +1,6 @@
-# Crown Ponte 0.2.9
+# Crown Ponte 0.2.10
 
-A 0.2.9 parte da 0.2.3.1 do Guilherme e segue a regra de uso registrada na revisão: a Ponte só escreve na caixa de mensagem que o Gustavo mostrou com um clique naquela conversa. No primeiro repasse de cada conversa ela pede esse clique, mesmo que só haja uma caixa à vista. Depois reutiliza a escolha. A 0.2.3.1, revisão independente, parte da [Ponte 0.2.3](https://github.com/Tavoirao/Crown-of-Machines/commit/fb42e4844a4329a88dd9beb2a81b95dee11fc45a). Mantém o envio manual nas duas conversas. A confirmação no botão **Enviei** controla o registro.
+A 0.2.10 parte da 0.2.3.1 do Guilherme e segue a regra de uso registrada na revisão: a Ponte só escreve na caixa de mensagem que o Gustavo mostrou com um clique naquela conversa. No primeiro repasse de cada conversa ela pede esse clique, mesmo que só haja uma caixa à vista. Depois reutiliza a escolha. A 0.2.3.1, revisão independente, parte da [Ponte 0.2.3](https://github.com/Tavoirao/Crown-of-Machines/commit/fb42e4844a4329a88dd9beb2a81b95dee11fc45a). Mantém o envio manual nas duas conversas. A confirmação no botão **Enviei** controla o registro.
 
 ## Configuração
 
@@ -61,6 +61,10 @@ Na 0.2.8 passaram, sem mudança neles, os cinco testes da revisão: foco (8 de 8
 Na 0.2.9 entra a [revisão da 0.2.8](https://github.com/Tavoirao/Crown-of-Machines/blob/2fb70aa/revisoes/ponte/0.2.8.md): com a página reagindo 400 ms depois, o “Pronto” ficava desatualizado. Nenhuma pausa resolve isso, então a Ponte passou a observar. Depois de conferir o texto, ela continua olhando só a caixa escolhida enquanto a mensagem está pendente e avisa uma vez se a caixa mudar. O aviso conta o que foi visto e se houve algum toque de verdade na página. Não adivinha o motivo, não escreve de novo e não confirma envio.
 
 Na 0.2.9 passaram, sem mudança neles, os sete testes da revisão: aviso depois do preenchimento (8 de 8), atraso (nenhum “Pronto” desatualizado em 12), foco (8 de 8), substituição (6 de 6), cancelamento (3 de 3), conversa nova (4 de 4) e os 13 de unidade. Também passaram as 31 situações da interface simulada, `teste_caixa.cjs`, `teste_chrome.cjs` e a integração com o servidor local. Detalhes na [nota da 0.2.9](../revisoes/ponte/0.2.9-nota-do-ronan.md).
+
+Na 0.2.10 entra a [revisão da 0.2.9](https://github.com/Tavoirao/Crown-of-Machines/blob/7577f53/revisoes/ponte/0.2.9.md): na mensagem para os dois, um aviso de caixa podia sumir. Se a primeira caixa mudava enquanto a Ponte ainda preenchia a segunda, o aviso era descartado e o recado final dizia que o texto estava nas duas. E o aviso de uma caixa tomava o lugar do aviso da outra. Agora os avisos ficam guardados por chat até ENVIEI ou NÃO ENVIEI e entram na frente de qualquer recado. O trecho que afirma que o texto está numa caixa some quando há aviso daquela caixa. Na mensagem para os dois, o aviso de uma caixa não manda clicar em ENVIEI, porque ali o botão vale pelos dois chats. A frase sobre o toque passou a dizer só o que o navegador registrou.
+
+Na 0.2.10 passaram, sem mudança neles, os oito testes da revisão: aviso nos dois destinos (3 de 3; na 0.2.9, 1 de 3), aviso depois do preenchimento (8 de 8), atraso (nenhum “Pronto” desatualizado em 12), foco (8 de 8), substituição (6 de 6), cancelamento (3 de 3), conversa nova (4 de 4) e os 13 de unidade. Também passaram as 32 situações da interface simulada, `teste_caixa.cjs`, `teste_chrome.cjs` e a integração com o servidor local. Detalhes na [nota da 0.2.10](../revisoes/ponte/0.2.10-nota-do-ronan.md).
 
 Limite que continua: nada foi testado nas páginas reais, nem o clique no ícone, nem o painel lateral de verdade. A moldura mostra onde o texto entrou, e quem envia é sempre o Gustavo.
 

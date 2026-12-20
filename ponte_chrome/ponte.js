@@ -8,8 +8,30 @@ const chatName={gpt:'Guilherme',claude:'Ronan'}
 const UNBOUND='Falta vincular. Abra a conversa do ChatGPT e a do Claude e clique no ícone da Ponte em cada uma.'
 const AFTER=' Depois de enviar, clique em ENVIEI aqui na Ponte.'
 const FIRST='Antes, diga se a mensagem anterior foi enviada: clique em ENVIEI ou em NÃO ENVIEI.'
-let busy=false,ready=false,panel=false,last='',doubt='',redo=null,pair=null,pending=null,armed=0,asked={},aims={},watch={}
-const note=text=>{$('status').textContent=text}
+let busy=false,ready=false,panel=false,last='',doubt='',redo=null,pair=null,pending=null,armed=0,asked={},aims={},watch={},changed={},early={},base=[]
+// 0.2.10. O recado na tela tem duas camadas. Os avisos de mudança de caixa ficam guardados por destino (changed) até a mensagem
+// ser confirmada ou descartada, e entram na frente de qualquer recado: nenhum recado posterior apaga um aviso, nem o aviso do outro chat.
+// O trecho de recado que afirma que o texto está numa caixa vem marcado com sure(). Ele some assim que chega um aviso daquela caixa,
+// tenha o aviso chegado antes, durante ou depois de o recado ser montado.
+const sure=(key,text)=>({key,text})
+const SEEN={trocada:'sumiu ou foi trocada',outro:'ficou com um texto diferente do que eu pus',vazia:'ficou vazia'}
+const DUO='Se em algum chat o texto sumiu sem você ter enviado, clique em NÃO ENVIEI e mande de novo.'
+// O aviso conta só o que foi visto na caixa. "Sem toque registrado" é o que o navegador registrou naquela página, não quem mudou a caixa.
+// Na mensagem para os dois, o aviso de uma caixa não diz para clicar em ENVIEI: a confirmação ali vale pelos dois chats.
+function fact(key,duo){
+  const {why,touched}=changed[key],name=chatName[key]
+  if(why==='pagina') return 'A página do '+name+' carregou de novo depois que eu escrevi, e o texto saiu da caixa.'+(duo?'':' Se você já tinha enviado, clique em ENVIEI. Se não, clique em NÃO ENVIEI e repasse de novo.')
+  return (touched?'A caixa do ':'Atenção: a caixa do ')+name+' '+(SEEN[why]||'mudou')+' depois que eu escrevi'+(touched?'.':', sem toque registrado na página.')+
+    (duo?'':touched&&why==='vazia'?' Se você enviou, clique em ENVIEI. Se não enviou, clique em NÃO ENVIEI.'
+      :touched&&why==='outro'?' Se foi você que mudou, confira, envie e clique em ENVIEI. O registro guarda o texto que eu pus.'
+      :' Olhe a caixa antes de enviar. Se o texto não estiver lá, clique em NÃO ENVIEI e repasse de novo.')
+}
+function paint(){
+  const keys=['gpt','claude'].filter(key=>changed[key]),duo=pending?.para==='os dois'
+  const rest=base.filter(part=>!(part.key&&changed[part.key])).map(part=>part.text??part)
+  $('status').textContent=[...keys.map(key=>fact(key,duo)),...rest,duo&&keys.length?DUO:''].map(part=>part.trim()).filter(Boolean).join(' ')
+}
+const note=(...parts)=>{base=parts;paint()}
 const show=(id,on)=>{$(id).style.display=on?'block':'none'}
 const flat=text=>text.replace(/\s+/g,' ').trim()
 const within=(promise,ms)=>Promise.race([promise,new Promise((_,fail)=>setTimeout(fail,ms))])
@@ -112,7 +134,7 @@ function transcript(log){
   const two=n=>String(n).padStart(2,'0')
   const stamp=t=>{const d=new Date(t);return two(d.getDate())+'/'+two(d.getMonth()+1)+'/'+d.getFullYear()+' '+two(d.getHours())+':'+two(d.getMinutes())+':'+two(d.getSeconds())}
   const names={guilherme:'GUILHERME (ChatGPT)',ronan:'RONAN (Claude)',gustavo:'GUSTAVO','os dois':'OS DOIS'}
-  const head='CROWN OF MACHINES · PONTE 0.2.9 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
+  const head='CROWN OF MACHINES · PONTE 0.2.10 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
     '\nCada entrada contém a cópia original confirmada no botão ENVIEI. Edições feitas no chat não entram nesta cópia.'+
     '\nA Ponte não confere o envio: vale a confirmação dele. A hora é a da confirmação.'
   const body=log.map(m=>'['+stamp(m.t)+'] '+names[m.de]+' → '+names[m.para]+(m.painel?' · também no diário do painel':'')+'\n\n'+m.texto)
@@ -123,7 +145,7 @@ function transcript(log){
 // até Gustavo dizer que enviou (ENVIEI) ou que desistiu (NÃO ENVIEI). A espera sobrevive a fechar o painel lateral.
 async function hold(entry){
   await chrome.storage.local.set({pending:entry})
-  pending=entry
+  pending=entry;changed={}
   wait()
 }
 function wait(){
@@ -133,7 +155,7 @@ function wait(){
 }
 async function release(){
   await chrome.storage.local.remove('pending')
-  pending=redo=pair=null;asked={}
+  pending=redo=pair=null;asked={};changed={}
   await disarm()
   for(const id of ['yes','no','again','other','manual']) show(id,false)
   $('manual').value=''
@@ -162,13 +184,18 @@ async function deliver(links,target,text){
   // Não há mais segunda tentativa pelo contexto da página: ela só teria a marca para se guiar, e marca pode ser copiada.
   let result
   if(!await valid()) return 'perdida'
+  delete early[dest.id]
   try{[{result}]=await chrome.scripting.executeScript({target:{tabId:dest.id},world:'ISOLATED',func:chatWrite,args:[text,target,dest.origin,dest.path]})}catch{return await valid()?'incerta':'perdida'}
   if(result?.how==='perdida') return 'perdida'
   // 0.2.8: a página trocou a caixa durante a escrita. Não é sucesso, e a Ponte não tenta de novo sozinha.
   if(result?.how==='trocada') return 'trocada'
   if(result?.ok){
     // 0.2.9: a página continua olhando a caixa. Este registro liga um aviso de mudança a esta pendência e a esta aba.
-    if(result.vez) watch[dest.id]={tab:dest.id,target,vez:result.vez,entry:pending}
+    // 0.2.10: se o aviso desta mesma vigia chegou antes do resultado da escrita, ele vale do mesmo jeito.
+    const before=early[dest.id]
+    delete early[dest.id]
+    if(result.vez&&before?.vez===result.vez){changed[target]={why:before.why,touched:before.touched};paint()}
+    else if(result.vez) watch[dest.id]={tab:dest.id,target,vez:result.vez,entry:pending}
     return 'caixa'
   }
   if(result?.changed) return 'incerta'
@@ -204,8 +231,9 @@ async function finish(links,target,out,name){
   if(redo) $('again').textContent='Repetir a entrega ao '+name
   show('manual',loose)
   if(loose){$('manual').value=out;$('manual').select()}
-  note((state==='trocada'&&loose?said.trocada(name).replace('cole com Ctrl + V','copie o texto de baixo e cole lá'):said[state](name))+
-    (state==='apontar'?' Se passar do tempo, clique em “Repetir a entrega”.':pending&&state!=='perdida'&&state!=='ocupada'?AFTER:''))
+  const told=(state==='trocada'&&loose?said.trocada(name).replace('cole com Ctrl + V','copie o texto de baixo e cole lá'):said[state](name))+
+    (state==='apontar'?' Se passar do tempo, clique em “Repetir a entrega”.':pending&&state!=='perdida'&&state!=='ocupada'?AFTER:'')
+  note(state==='caixa'?sure(target,told):told)
   return state
 }
 
@@ -348,16 +376,18 @@ $('both').onclick=async()=>{
     pair=r!=='perdida'
     $('other').textContent='Ir para o chat do Ronan'
     show('other',pair)
+    // 0.2.10: o trecho de cada chat é separado. O que afirma "está na caixa" some se já chegou aviso daquela caixa.
+    const own=(key,state,text)=>state==='caixa'?sure(key,text):text
     const point=front=>front?'clique uma vez dentro da caixa de mensagem dele, em até 1 minuto, que o texto entra sozinho':'eu peço para você mostrar a caixa quando chegar lá'
     if(g==='perdida'||r==='perdida'){
       const report=(name,state,front)=>name+': '+(state==='perdida'?'a aba mudou ou fechou. Confira o destino e vincule a conversa novamente.':state==='fora'?'A caixa não foi preenchida. Confira as duas conversas.':state==='ocupada'?'Há um rascunho. Confira antes de prosseguir.':state==='apontar'?point(front)+'.':said[state](name))
-      return note(report('Guilherme',g,true)+' '+report('Ronan',r,false)+' Confirme somente quando as duas mensagens tiverem sido enviadas.')
+      return note(own('gpt',g,report('Guilherme',g,true)),own('claude',r,report('Ronan',r,false)),'Confirme somente quando as duas mensagens tiverem sido enviadas.')
     }
     const tell=(state,front)=>state==='caixa'?'já está na caixa, é só enviar':state==='incerta'?'está na caixa, mas confira se entrou inteiro'
       :state==='trocada'?'a página trocou a caixa na hora da escrita, então olhe a caixa dele e, se estiver vazia, '+(copied?'cole com Ctrl + V':'cole o texto de baixo')
       :state==='apontar'?point(front)
       :(state==='ocupada'?'a caixa já tinha um texto, então apague o que está lá e ':'')+(copied?'cole com Ctrl + V e Enter':'cole o texto de baixo')
-    note('Guilherme: '+tell(g,true)+'. Ronan: '+tell(r,false)+'. Comece pelo Guilherme e depois clique em “Ir para o chat do Ronan”. Quando tiver enviado nos dois, clique em ENVIEI NOS DOIS.')
+    note(own('gpt',g,'Guilherme: '+tell(g,true)+'.'),own('claude',r,'Ronan: '+tell(r,false)+'.'),'Comece pelo Guilherme e depois clique em “Ir para o chat do Ronan”. Quando tiver enviado nos dois, clique em ENVIEI NOS DOIS.')
   }catch(error){
     note('Deu erro e parei: '+(error?.message||'sem detalhe')+'.')
   }finally{busy=false;update()}
@@ -447,17 +477,14 @@ async function disarm(only){
 }
 // 0.2.9. A caixa mudou depois do "Pronto". A Ponte só conta o que viu, não escreve de novo e não confirma envio nenhum.
 // A decisão continua com o Gustavo: a caixa pode ter esvaziado porque ele enviou, porque apagou ou porque o texto se perdeu.
-// touched diz se o navegador registrou um toque de verdade dele na página depois da escrita. Só muda a frase.
+// touched diz se o navegador registrou um toque de verdade na página depois da escrita. Só muda a frase.
+// 0.2.10. O aviso fica guardado por destino mesmo com a Ponte no meio de outra entrega, e aparece na hora.
+// Quem estiver trabalhando fecha o recado depois, e o aviso continua na frente.
 function moved(seen,why,touched){
   delete watch[seen.tab]
-  if(busy||!pending||seen.entry!==pending) return
-  const name=chatName[seen.target]
-  if(why==='pagina') return note('A página do '+name+' carregou de novo depois que eu escrevi, e o texto saiu da caixa. Se você já tinha enviado, clique em ENVIEI. Se não, clique em NÃO ENVIEI e repasse de novo.')
-  const what=why==='trocada'?'foi trocada pela página':why==='outro'?'ficou com um texto diferente do que eu pus':'ficou vazia'
-  const head=(touched?'A caixa do ':'Atenção: a caixa do ')+name+' '+what+' depois que eu escrevi'+(touched?'. ':', sem você mexer na página. ')
-  note(head+(touched&&why==='vazia'?'Se você enviou, clique em ENVIEI. Se não enviou, clique em NÃO ENVIEI.'
-    :touched&&why==='outro'?'Se foi você que mudou, confira, envie e clique em ENVIEI. O registro guarda o texto que eu pus.'
-    :'Olhe a caixa antes de enviar. Se o texto não estiver lá, clique em NÃO ENVIEI e repasse de novo.'))
+  if(!pending||seen.entry!==pending) return
+  changed[seen.target]={why,touched}
+  paint()
 }
 // Mensagem para os dois: entrega de novo ao chat que ficou esperando o clique na caixa. Chamada com busy ligado.
 async function retry(target,links){
@@ -465,7 +492,7 @@ async function retry(target,links){
   const state=await deliver(links,target,out)
   if(state==='apontar') return note(said.apontar(name)+END)
   delete asked[target]
-  if(state==='caixa') return note('Agora o texto está na caixa do '+name+'. Confira e envie.'+END)
+  if(state==='caixa') return note(sure(target,'Agora o texto está na caixa do '+name+'. Confira e envie.'),END)
   if(state==='incerta') return note(said.incerta(name))
   $('manual').value=out;show('manual',true)
   if(state==='trocada') return note(said.trocada(name).replace('cole com Ctrl + V','copie o texto de baixo e cole lá')+END)
@@ -506,8 +533,14 @@ function ended(aim,why){
 // Uma Ponte que não fez o pedido não responde nada. Painel fechado: ninguém responde, e a página ignora o clique.
 chrome.runtime?.onMessage?.addListener((message,sender,reply)=>{
   // A página avisa ("mudou") que a caixa mudou depois do Pronto. Só vale o aviso da vigia desta aba e desta pendência.
-  const seen=watch[sender?.tab?.id]
-  if(message?.ponte==='mudou') return seen&&message.vez===seen.vez?moved(seen,message.motivo,message.tocou===true):undefined
+  if(message?.ponte==='mudou'){
+    const from=sender?.tab?.id,seen=watch[from]
+    if(seen&&message.vez===seen.vez) moved(seen,message.motivo,message.tocou===true)
+    // 0.2.10: aviso de uma vigia que a Ponte ainda não anotou, porque o resultado da escrita está a caminho.
+    // Fica guardado só durante a entrega em curso, e só vale se o código for o da vigia que essa escrita devolver.
+    else if(busy&&pending&&from!==undefined&&typeof message.vez==='string') early[from]={vez:message.vez,why:message.motivo,touched:message.tocou===true}
+    return
+  }
   const aim=Object.values(aims).find(a=>a.tab===sender?.tab?.id)
   if(!aim||message?.pedido!==aim.token) return
   const live=!busy&&!!pending&&aim.entry===pending

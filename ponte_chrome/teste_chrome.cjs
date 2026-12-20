@@ -133,7 +133,7 @@ async function main(){
     // Caso da revisão da 0.2.8, de ponta a ponta: a caixa esvazia depois do "Pronto", sem toque nenhum na página.
     // O recado muda, a Ponte não escreve de novo e nada é registrado até o ENVIEI.
     await send(claude)
-    await until(/Atenção: a caixa do Ronan ficou vazia depois que eu escrevi, sem você mexer na página/)
+    await until(/Atenção: a caixa do Ronan ficou vazia depois que eu escrevi, sem toque registrado na página/)
     assert.equal(await claude.evaluate('window.inside()+window.other()'),'')
     assert.equal(await logged(),0)
     console.log('ok a caixa mudou depois do Pronto:',await status())
