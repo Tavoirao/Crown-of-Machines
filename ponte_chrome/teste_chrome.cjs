@@ -46,10 +46,20 @@ async function main(){
     await context.route('https://claude.ai/**',route=>route.fulfill(fake('claude')))
     const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:15000})
     const id=worker.url().split('/')[2]
-    const gpt=await context.newPage();await gpt.goto('https://chatgpt.com/c/abc-123')
-    const claude=await context.newPage();await claude.goto('https://claude.ai/chat/def-456')
-    // No lugar do clique no ícone: chama o mesmo bind() do worker para cada aba.
-    for(const page of [gpt,claude]) await worker.evaluate(async url=>{const [tab]=await chrome.tabs.query({url});await bind(tab)},page.url())
+    // Conversa nova, ainda sem endereço próprio: a Ponte não vincula. Ganhar o primeiro endereço definitivo, sem recarregar a página,
+    // também não vincula sozinho. O vínculo só existe depois do pedido feito no endereço definitivo (aqui, no lugar do clique no ícone).
+    const gpt=await context.newPage();await gpt.goto('https://chatgpt.com/')
+    const claude=await context.newPage();await claude.goto('https://claude.ai/new')
+    const bind=page=>worker.evaluate(async url=>{const [tab]=await chrome.tabs.query({url});await bind(tab)},page.url())
+    const linked=async()=>Object.keys(await worker.evaluate(()=>chrome.storage.session.get(null))).filter(key=>key!=='notice').sort()
+    for(const page of [gpt,claude]) await bind(page)
+    assert.deepEqual(await linked(),[])
+    await gpt.evaluate(()=>history.replaceState({},'','/c/abc-123'))
+    await claude.evaluate(()=>history.pushState({},'','/chat/def-456'))
+    assert.deepEqual(await linked(),[])
+    for(const page of [gpt,claude]) await bind(page)
+    assert.deepEqual(await linked(),['claude','gpt'])
+    console.log('ok conversa nova só é vinculada depois de ter endereço próprio')
     const panel=await context.newPage()
     const errors=[]
     panel.on('pageerror',error=>errors.push(String(error)))
@@ -70,7 +80,7 @@ async function main(){
     const toR='[Ponte · Guilherme (ChatGPT) para Ronan (Claude) · repassado pelo Gustavo]'
     const toG='[Ponte · Ronan (Claude) para Guilherme (ChatGPT) · repassado pelo Gustavo]'
     // Na página de mentira do Claude há dois editores do mesmo tipo: a caixa de mensagem e um campo de notas.
-    // A escolha automática recusa. A Ponte pede o clique, e só a caixa clicada recebe o texto.
+    // No primeiro repasse de cada conversa a Ponte pede o clique, e só a caixa clicada recebe o texto.
     const marked=()=>claude.evaluate('document.querySelectorAll("[data-ponte-caixa]").length')
     const late=async()=>{await claude.click('#host2 .ProseMirror');await claude.waitForTimeout(300);assert.equal(await marked(),0)}
     // Casos da revisão da 0.2.4. Em todos, um clique atrasado nas notas não pode marcar nada.
@@ -127,16 +137,27 @@ async function main(){
     await press('#g2r',/já foi passado/)
     console.log('ok repetição recusada:',await status())
 
+    // Primeiro repasse para o Guilherme. A caixa do ChatGPT também só recebe texto depois do clique, mesmo sendo a única caixa de mensagem à vista.
     const wrong='Texto errado, com 300 no meio, que o Gustavo vai desistir de enviar.'
+    const gmarked=()=>gpt.evaluate('document.querySelectorAll("[data-ponte-caixa]").length')
     await copy(wrong)
-    await press('#r2g',/caixa do Guilherme.*ENVIEI/)
+    await press('#r2g',/clique uma vez dentro da caixa de mensagem do Guilherme/)
+    assert.equal(await gpt.evaluate('window.inside()+document.getElementById("notas").value'),'')
+    await gpt.click('#prompt-textarea')
+    await until(/caixa do Guilherme.*ENVIEI/)
+    assert.equal(key(await gpt.evaluate('window.inside()')),key(toG+wrong))
+    // NÃO ENVIEI descarta a mensagem e também a caixa escolhida no chat de destino. A escolha do outro chat continua.
     await press('#no',/Descartada/)
     assert.equal(await logged(),1)
-    console.log('ok NÃO ENVIEI:',await status())
+    assert.equal(await gmarked(),0)
+    assert.equal(await marked(),1)
+    console.log('ok NÃO ENVIEI descartou também a caixa escolhida no ChatGPT:',await status())
 
-    // O texto descartado ficou na caixa do ChatGPT. A resposta nova não pode ser misturada com ele.
+    // O repasse seguinte pede o clique de novo. O texto descartado ficou na caixa do ChatGPT, e a resposta nova não pode ser misturada com ele.
     await copy(fromR)
-    await press('#r2g',/já tem um texto/)
+    await press('#r2g',/clique uma vez dentro da caixa de mensagem do Guilherme/)
+    await gpt.click('#prompt-textarea')
+    await until(/já tem um texto/)
     assert.equal(key(await gpt.evaluate('window.inside()')),key(toG+wrong))
     console.log('ok caixa ocupada, nada misturado:',await status())
     await send(gpt)

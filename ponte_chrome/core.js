@@ -30,37 +30,20 @@ async function localRoom(origin, expected, text) {
 // Executada na aba de chat vinculada, somente quando Gustavo clica num botão de repasse.
 // Põe o texto na caixa de mensagem. Não lê a conversa, não clica em Enviar e não aperta Enter.
 // Devolve ok (a caixa ficou com o texto inteiro, e só ele), changed (a caixa mudou) e how (o caminho usado ou o motivo da recusa).
+// 0.2.6: só escreve na caixa que o Gustavo mostrou com um clique nesta conversa (chatAim). Não há mais escolha automática,
+// nem com uma caixa só à vista: sem caixa mostrada, devolve "sem caixa" e a Ponte pede o clique.
+// kind não é mais usado. Continua na lista só para a chamada não mudar.
 async function chatWrite(text, kind, origin, path) {
   const same=()=>!origin||(location.origin===origin&&location.pathname===path)
   const lost={ok:false,changed:false,how:'perdida'}
   if(!same()) return lost
   const shown=e=>{const r=e.getBoundingClientRect();return r.width>120&&r.height>8&&getComputedStyle(e).visibility!=='hidden'}
   const usable=e=>shown(e)&&!e.readOnly&&!e.disabled&&(e.matches('textarea')||e.isContentEditable)
-  // 0.2.4: a caixa que o Gustavo apontou com um clique nesta página (chatAim) vale mais que a escolha automática.
-  // 0.2.5: a marca guarda a conversa em que o clique aconteceu. Em outra conversa ela não vale.
+  // A marca guarda a conversa em que o clique aconteceu. Em outra conversa ela não vale. Duas marcas, por qualquer motivo, também não valem.
   const here=location.origin+location.pathname
   const pointed=[...document.querySelectorAll('[data-ponte-caixa]')].filter(e=>usable(e)&&e.getAttribute('data-ponte-caixa')===here)
-  const chosen=pointed.length===1
-  let box=chosen?pointed[0]:null
-  if(!box){
-    // 0.2.3: escolha automática. Só a caixa de mensagem conhecida de cada site, e só se houver exatamente uma à vista.
-    // Qualquer outra caixa da página (notas, busca, editor de documento) fica de fora. Na dúvida, não escreve.
-    const where={gpt:'#prompt-textarea',claude:'.ProseMirror[contenteditable="true"]'}[kind]
-    if(!where) return {ok:false,changed:false,how:'sem caixa'}
-    const boxes=[...document.querySelectorAll(where)].filter(usable)
-    if(boxes.length!==1) return {ok:false,changed:false,how:boxes.length?'mais de uma caixa':'sem caixa'}
-    box=boxes[0]
-  }
-  if(kind==='claude'&&!chosen){
-    const region=box.closest('[aria-label],[data-testid],aside,dialog,[role="dialog"]')
-    const description=[box.getAttribute('aria-label'),box.getAttribute('data-testid'),region?.getAttribute('aria-label'),region?.getAttribute('data-testid')].join(' ')
-    if(/\b(notes?|notas?|bloco|search|busca|documento|document|artifact|artefato)\b/i.test(description)||box.closest('aside,dialog,[role="dialog"]'))return {ok:false,changed:false,how:'sem caixa'}
-    // 0.2.5: no Claude, a escolha automática só vale se a própria caixa disser que é a caixa de mensagem
-    // (rótulo, identificador de teste ou texto de fundo dela mesma). Sem isso, a Ponte devolve "sem caixa" e pede o clique do Gustavo.
-    const named=[box.getAttribute('aria-label'),box.getAttribute('data-testid'),box.getAttribute('placeholder'),box.getAttribute('data-placeholder'),
-      box.getAttribute('aria-placeholder'),box.querySelector?.('[data-placeholder]')?.getAttribute('data-placeholder')].join(' ')
-    if(!/\b(prompt|messages?|mensage(?:m|ns)|reply|respo(?:nd\w*|sta))\b/i.test(named)) return {ok:false,changed:false,how:'sem caixa'}
-  }
+  if(pointed.length!==1) return {ok:false,changed:false,how:'sem caixa'}
+  const box=pointed[0]
   const plain=box.matches('textarea')
   const raw=()=>(plain?box.value:box.innerText)||''
   const exact=s=>s.normalize('NFC').replace(/[\u200b\ufeff]+/g,'').replace(/\u00a0/g,' ').replace(/\r\n?/g,'\n').replace(/[ \t]+\n/g,'\n').replace(/\n+/g,'\n').trim()
@@ -116,7 +99,7 @@ async function chatWrite(text, kind, origin, path) {
   return {ok,changed,how}
 }
 
-// Executada na aba de chat quando a escolha automática da caixa não deu certo. Não escreve nada.
+// Executada na aba de chat quando ainda não há caixa mostrada nesta conversa. Não escreve nada.
 // Espera um clique de verdade do Gustavo dentro de uma caixa de texto e marca essa caixa como a caixa de mensagem desta conversa.
 // 0.2.5, depois da revisão da 0.2.4. O pedido:
 // - vale para um clique só e para esta conversa;
@@ -126,7 +109,7 @@ async function chatWrite(text, kind, origin, path) {
 function chatAim(origin, path, token, limit=60000) {
   const same=()=>location.origin===origin&&location.pathname===path
   if(!same()) return 'perdida'
-  const TAG='data-ponte-caixa',EDIT='[contenteditable="true"],[contenteditable="plaintext-only"],textarea'
+  const TAG='data-ponte-caixa',EDIT='[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"],textarea'
   globalThis.__ponteMira?.stop()
   for(const stale of document.querySelectorAll('['+TAG+']')) stale.removeAttribute(TAG)
   const say=async message=>{try{return await chrome.runtime.sendMessage({...message,pedido:token})}catch{}}
@@ -167,7 +150,7 @@ function chatAim(origin, path, token, limit=60000) {
 }
 
 // 0.2.5. Cancela nesta página um pedido de clique que ainda estivesse esperando.
-// Com clear, apaga também a caixa que já estava apontada (usado ao vincular a conversa de novo).
+// Com clear, apaga também a caixa que já estava mostrada (ao vincular a conversa de novo e, desde a 0.2.6, ao descartar com NÃO ENVIEI).
 function chatDisarm(clear) {
   globalThis.__ponteMira?.stop()
   if(clear) for(const stale of document.querySelectorAll('[data-ponte-caixa]')) stale.removeAttribute('data-ponte-caixa')

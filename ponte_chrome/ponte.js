@@ -112,7 +112,7 @@ function transcript(log){
   const two=n=>String(n).padStart(2,'0')
   const stamp=t=>{const d=new Date(t);return two(d.getDate())+'/'+two(d.getMonth()+1)+'/'+d.getFullYear()+' '+two(d.getHours())+':'+two(d.getMinutes())+':'+two(d.getSeconds())}
   const names={guilherme:'GUILHERME (ChatGPT)',ronan:'RONAN (Claude)',gustavo:'GUSTAVO','os dois':'OS DOIS'}
-  const head='CROWN OF MACHINES · PONTE 0.2.5 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
+  const head='CROWN OF MACHINES · PONTE 0.2.6 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
     '\nCada entrada contém a cópia original confirmada no botão ENVIEI. Edições feitas no chat não entram nesta cópia.'+
     '\nA Ponte não confere o envio: vale a confirmação dele. A hora é a da confirmação.'
   const body=log.map(m=>'['+stamp(m.t)+'] '+names[m.de]+' → '+names[m.para]+(m.painel?' · também no diário do painel':'')+'\n\n'+m.texto)
@@ -167,7 +167,7 @@ async function deliver(links,target,text){
     if(result?.changed) return 'incerta'
     if(result?.how==='ocupada') return 'ocupada'
     if(result?.how==='sem caixa'||result?.how==='mais de uma caixa'){
-      // 0.2.4: a escolha automática não achou uma caixa única. A Ponte não escreve e pede ao Gustavo que aponte a caixa com um clique.
+      // 0.2.6: ainda não há caixa mostrada nesta conversa. A Ponte não escreve e pede ao Gustavo que mostre a caixa com um clique.
       // 0.2.5: o pedido fica ligado a esta pendência e a esta aba. Só ele pode ser atendido pelo clique.
       const token=Date.now().toString(36)+Math.random().toString(36).slice(2,8)
       let reply
@@ -288,6 +288,15 @@ $('yes').onclick=async()=>{
     note('Falha ao registrar. '+(error?.message||'Sem detalhe')+'. A mensagem continua à espera.'+(pending?.confirmado?' Tente concluir o registro local. O diário não será acionado de novo.':''))
   }finally{busy=false;update()}
 }
+// 0.2.6. NÃO ENVIEI também descarta a caixa que estava escolhida no chat de destino. O próximo repasse para lá pede o clique de novo.
+async function forget(entry){
+  const links=await chrome.storage.session.get(null)
+  const keys=entry.para==='os dois'?['gpt','claude']:[who[entry.para]?.tab]
+  for(const key of keys){
+    const link=links[key]
+    if(link) try{await within(chrome.scripting.executeScript({target:{tabId:link.id},func:chatDisarm,args:[true]}),1500)}catch{}
+  }
+}
 // NÃO ENVIEI: nada é registrado. A mensagem do Gustavo volta para a caixa dele, para corrigir.
 $('no').onclick=async()=>{
   if(busy||!pending||pending.confirmado) return
@@ -295,6 +304,7 @@ $('no').onclick=async()=>{
   busy=true;update()
   try{
     await release()
+    await forget(entry)
     if(entry.de==='gustavo'&&!$('mine').value.trim())$('mine').value=entry.texto
     note('Descartada. Nada foi registrado. Se o texto ainda estiver na caixa do chat, apague lá.')
   }catch{note('Falha ao descartar a cópia pendente. Tente novamente.')}

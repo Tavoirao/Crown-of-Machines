@@ -1,4 +1,4 @@
-// Simula a interface da Ponte 0.2.5. Não abre o Chrome nem os chats.
+// Simula a interface da Ponte 0.2.6. Não abre o Chrome nem os chats.
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict')
 const session={},local={},tabs={}
 let updated=()=>{},removed=()=>{}
@@ -22,7 +22,8 @@ const chrome={
   scripting:{executeScript:async({target,func,args,world})=>{
     if(func.name==='localRoom'){posts.push(args[2]);return [{result:room?args[1]:null}]}
     if(func.name==='chatAim'){aims.push({tab:target.tabId,token:args[2]});return [{result:armed}]}
-    if(func.name==='chatDisarm'){disarms.push(target.tabId);return [{result:true}]}
+    // Com "!" quando a chamada também apaga a caixa escolhida naquela aba.
+    if(func.name==='chatDisarm'){disarms.push(target.tabId+(args[0]?'!':''));return [{result:true}]}
     assert.equal(func.name,'chatWrite')
     assert.equal(args[1],target.tabId)
     writes.push({tab:target.tabId,world,text:args[0]})
@@ -252,7 +253,7 @@ async function test(){
   await el('g2r').onclick()
   token=aims[0].token
   await el('no').onclick()
-  assert.deepEqual(disarms,['claude'])
+  assert.deepEqual(disarms,['claude','claude!'])
   assert.equal(await tell('clique','claude',token),false)
   seen=writes.length
   await tell('caixa','claude',token)
@@ -352,15 +353,43 @@ async function test(){
   assert.match(status(),/O tempo do clique passou. Copie o texto de baixo.*Guilherme.*ENVIEI NOS DOIS/);assert.ok(shown('manual'));assert.ok(el('manual').value.endsWith(twice))
   assert.equal(await tell('clique','gpt',token),false)
   await el('yes').onclick()
-  // 26. A conversa baixada traz hora, autor e destino de cada mensagem.
+  // 26. NÃO ENVIEI com a caixa já escolhida: a escolha do chat de destino é apagada, e só a dele. ENVIEI mantém a escolha.
+  fits=()=>fine
+  clip='Resposta entregue na caixa já escolhida, que o Gustavo vai descartar.'
+  disarms.length=0
+  await el('g2r').onclick()
+  assert.match(status(),/caixa do Ronan.*ENVIEI/)
+  await el('no').onclick()
+  assert.deepEqual(disarms,['claude!'])
+  clip='Resposta do Ronan entregue na caixa do Guilherme e descartada.'
+  disarms.length=0
+  await el('r2g').onclick()
+  await el('no').onclick()
+  assert.deepEqual(disarms,['gpt!'])
+  el('mine').value='Mensagem para os dois que o Gustavo vai descartar.'
+  disarms.length=0
+  await el('both').onclick()
+  await el('no').onclick()
+  assert.deepEqual(disarms,['gpt!','claude!'])
+  clip='Resposta entregue na caixa já escolhida e confirmada com ENVIEI.'
+  disarms.length=0
+  await el('g2r').onclick()
+  await el('yes').onclick()
+  assert.deepEqual(disarms,[])
+  // 27. Conversa nova, ainda sem endereço próprio, não pode ser vinculada. O vínculo só existe no endereço definitivo.
+  for(const address of ['https://claude.ai/new','https://claude.ai/','https://chatgpt.com/','https://chatgpt.com/?model=x','https://claude.ai/recents'])
+    assert.equal(ctx.identify(address),undefined,address)
+  assert.equal(ctx.identify('https://claude.ai/chat/0f6c1c0e-7f1b-4e0e-9a55-2f1a6b2f8c11'),'claude')
+  assert.equal(ctx.identify('https://chatgpt.com/c/6b27e69f-1b30-83ac-8f6c-04f515c4e64f'),'gpt')
+  // 28. A conversa baixada traz hora, autor e destino de cada mensagem.
   const text=ctx.transcript(log())
   assert.match(text,/GUILHERME \(ChatGPT\) → RONAN \(Claude\)/);assert.match(text,/GUSTAVO → OS DOIS/);assert.match(text,/também no diário do painel/)
-  // 27. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
+  // 29. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
   tabs.claude.url='https://claude.ai/chat/3'
   seen=writes.length
   clip='Sétima resposta, que não deve sair porque a aba mudou.'
   await el('g2r').onclick()
   assert.equal(writes.length,seen);assert.match(status(),/Falta vincular/);assert.ok(!shown('yes'))
-  console.log('OK: 27 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
+  console.log('OK: 29 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})
