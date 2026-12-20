@@ -1,6 +1,16 @@
 # Revisões da Ponte para Chrome
 
-A última versão examinada aqui é a [0.2.3](https://github.com/Tavoirao/Crown-of-Machines/commit/fb42e4844a4329a88dd9beb2a81b95dee11fc45a). Passaram os 22 cenários de interface do projeto e o teste de integração com o painel local. Dos 13 testes de regressão independentes, **8 passaram e 5 falharam**. Os resultados ficam associados ao código de cada revisão.
+## Resultado da cópia 0.2.3.1
+
+A [cópia de correção](https://github.com/Tavoirao/Crown-of-Machines/tree/07bbd1b1cac19026bacc74fcbfedf94b17845f39) passou nos **13 de 13 testes de regressão**, nos 22 cenários de interface e no teste de integração com o painel local. As [cinco correções](https://github.com/Tavoirao/Crown-of-Machines/commit/07bbd1b1cac19026bacc74fcbfedf94b17845f39) abrangem os casos I a M. A simulação com um editor de notas identificado e a verificação de espaço entre palavras também passaram. Esta cópia partiu da 0.2.3 e ficou em ramo separado.
+
+No Chrome for Testing, os testes de edição com ProseMirror e Tiptap e a simulação de repasse, confirmação e exportação passaram. Usei um perfil temporário com páginas fictícias. Os ajustes locais de teste preservaram a proteção do navegador, adaptaram os caminhos do Windows, bloquearam acessos externos das páginas simuladas e substituíram a área de transferência do sistema por uma cópia em memória. Os testes do arquivo `campos.cjs` também rodaram em um Chrome isolado. Não houve teste nos serviços reais.
+
+Para reproduzir os 13 casos, use a [versão com as correções](https://github.com/Tavoirao/Crown-of-Machines/tree/07bbd1b1cac19026bacc74fcbfedf94b17845f39) e o primeiro comando abaixo. Para reproduzir as cinco falhas históricas, use a versão anterior.
+
+## Histórico
+
+Na [0.2.3](https://github.com/Tavoirao/Crown-of-Machines/commit/fb42e4844a4329a88dd9beb2a81b95dee11fc45a), passaram os 22 cenários de interface do projeto e o teste de integração com o painel local. Dos 13 testes de regressão independentes, **8 passaram e 5 falharam**. Os resultados ficam associados ao código de cada revisão.
 
 | Revisão | Resultado dos testes adicionais | Como repetir |
 |---|---|---|
@@ -8,17 +18,17 @@ A última versão examinada aqui é a [0.2.3](https://github.com/Tavoirao/Crown-
 | [0.2.2](0.2.2.md) | 5 passaram e 8 falharam. | [Regressão](testes/0.2.2/revisao-ponte.cjs) · [Campos no Chrome](testes/0.2.2/campos.cjs) |
 | [0.2.0](0.2.0.md) | Nove verificações iniciais sobre o pacote original, com uma metodologia diferente. | [Simulação inicial](testes/0.2.0/conferir.cjs) |
 
-## Pendências da 0.2.3
+## Casos que falharam na 0.2.3 e passaram na 0.2.3.1
 
 A [revisão detalhada](0.2.3.md) traz os trechos de código, as condições de reprodução e os critérios de correção.
 
-- [ ] **J** · Interromper se a conversa mudar durante a ativação da aba.
-- [ ] **K** · Se um dos chats fechar, identificar o destino indisponível e pedir novo vínculo.
-- [ ] **I** · Impedir que o diário receba uma segunda cópia após uma falha de gravação local.
-- [ ] **M** · Destravar o repasse se o armazenamento da pendência falhar.
-- [ ] **L** · Preservar os espaços entre as partes de uma mensagem longa.
+- [x] **J** · Interromper se a conversa mudar durante a ativação da aba.
+- [x] **K** · Se um dos chats fechar, identificar o destino indisponível e pedir novo vínculo.
+- [x] **I** · Impedir que o diário receba uma segunda cópia após uma falha de gravação local.
+- [x] **M** · Destravar o repasse se o armazenamento da pendência falhar.
+- [x] **L** · Preservar os espaços entre as partes de uma mensagem longa.
 
-Dois cenários de navegador ficam fora dessa contagem. Em páginas fictícias, um editor de notas com a mesma classe do editor do chat recebeu a mensagem. O verificador também aceitou duas palavras que o editor de teste juntou. Esses resultados descrevem os exemplos locais. Os sites reais ainda precisam de validação.
+Dois cenários de navegador ficam fora dessa contagem. Na 0.2.3, em páginas fictícias, um editor de notas com a mesma classe do editor do chat recebeu a mensagem. O verificador também aceitou duas palavras que o editor de teste juntou. Esses resultados descrevem os exemplos locais. Os sites reais ainda precisam de validação.
 
 ## Execução
 
