@@ -1,5 +1,9 @@
 # Revisões da Ponte para Chrome
 
+## [Ponte 0.2.9 · Revisão independente](0.2.9.md)
+
+Passaram os oito casos de aviso e nenhum dos doze casos com atraso manteve “Pronto” desatualizado. No [novo teste para dois destinos](testes/0.2.9/teste-aviso-duplo.cjs), passou um de três cenários. Um aviso pode substituir o outro ou se perder enquanto o segundo campo está sendo preenchido.
+
 ## [Ponte 0.2.8 · Revisão independente](0.2.8.md)
 
 Passaram os oito [casos de foco e escrita](testes/0.2.7/teste-foco.cjs), os demais testes de regressão e a integração. Em quatro [simulações de mudança tardia](testes/0.2.8/teste-atraso.cjs), “Pronto” ficou desatualizado. O novo [teste de aviso](testes/0.2.8/teste-aviso.cjs) muda o campo depois de o painel indicar sucesso. A 0.2.8 ainda mantém o aviso antigo nos oito cenários. Esta é a referência para a próxima revisão.
