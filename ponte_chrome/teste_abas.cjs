@@ -1,4 +1,4 @@
-// Simula a interface da Ponte 0.2.6. Não abre o Chrome nem os chats.
+// Simula a interface da Ponte 0.2.7. Não abre o Chrome nem os chats.
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict')
 const session={},local={},tabs={}
 let updated=()=>{},removed=()=>{}
@@ -20,6 +20,8 @@ const chrome={
   windows:{getCurrent:async()=>({id:1})},
   tabs:{onRemoved:{addListener(listener){removed=listener}},onUpdated:{addListener(listener){updated=listener}},get:async id=>tabs[id],update:async id=>{opened.push(id);return {active:true}}},
   scripting:{executeScript:async({target,func,args,world})=>{
+    // Tudo o que mexe na página do chat roda no contexto da extensão, nunca no da página.
+    if(func.name!=='localRoom') assert.equal(world,'ISOLATED',func.name)
     if(func.name==='localRoom'){posts.push(args[2]);return [{result:room?args[1]:null}]}
     if(func.name==='chatAim'){aims.push({tab:target.tabId,token:args[2]});return [{result:armed}]}
     // Com "!" quando a chamada também apaga a caixa escolhida naquela aba.
@@ -84,25 +86,25 @@ async function test(){
   assert.equal(writes.length,3);assert.match(status(),/não parece uma resposta/);assert.ok(!shown('yes'))
   await el('g2r').onclick();await el('yes').onclick()
   assert.equal(writes.length,4);assert.equal(log().length,3)
-  // 7. A caixa não aceitou: tenta os dois mundos, copia o texto pronto e oferece repetir a entrega.
+  // 7. A caixa não aceitou: uma tentativa só, no contexto da extensão. Depois copia o texto pronto e oferece repetir a entrega.
   fits=()=>({ok:false,changed:false,how:'colar'})
   clip='Segunda resposta do Ronan, também com várias palavras.'
   await el('r2g').onclick()
-  assert.deepEqual(writes.slice(4).map(w=>w.world),['ISOLATED','MAIN'])
+  assert.deepEqual(writes.slice(4).map(w=>w.world),['ISOLATED'])
   assert.ok(clip.startsWith('[Ponte · Ronan'));assert.match(status(),/Ctrl \+ V.*ENVIEI/);assert.ok(shown('again'));assert.equal(log().length,3)
   fits=()=>({ok:true,changed:true,how:'colar'})
   await el('again').onclick()
-  assert.equal(writes.length,7);assert.ok(!shown('again'));assert.equal(log().length,3)
+  assert.equal(writes.length,6);assert.ok(!shown('again'));assert.equal(log().length,3)
   await el('yes').onclick()
   assert.equal(log().length,4)
   // 8. Texto que a própria Ponte montou não volta como resposta.
   await el('g2r').onclick()
-  assert.equal(writes.length,7);assert.match(status(),/já foi passado/)
+  assert.equal(writes.length,6);assert.match(status(),/já foi passado/)
   // 9. A caixa mudou mas o texto não foi conferido: avisa e não tenta de novo, para não duplicar.
   fits=()=>({ok:false,changed:true,how:'colar'})
   clip='Terceira resposta, agora do Guilherme, com várias palavras.'
   await el('g2r').onclick()
-  assert.equal(writes.length,8);assert.match(status(),/não consegui conferir/);assert.ok(!shown('again'))
+  assert.equal(writes.length,7);assert.match(status(),/não consegui conferir/);assert.ok(!shown('again'))
   await el('yes').onclick()
   fits=()=>({ok:true,changed:true,how:'colar'})
   // 10. Com as duas salas vinculadas, o diário do painel só recebe no ENVIEI. Texto longo vai em partes.
@@ -112,7 +114,7 @@ async function test(){
   assert.ok(long.length>8000)
   clip=long
   await el('r2g').onclick()
-  assert.equal(writes.length,9);assert.equal(posts.length,0)
+  assert.equal(writes.length,8);assert.equal(posts.length,0)
   await el('yes').onclick()
   assert.ok(posts.length>=3);assert.ok(posts.every(part=>part.length<=4000&&part.startsWith('[parte ')))
   assert.equal(posts.map(part=>part.replace(/^\[parte \d+ de \d+\]\n/,'')).join(' ').replace(/\s+/g,' '),long.replace(/\s+/g,' '))
@@ -226,10 +228,10 @@ async function test(){
   clip='Mensagem entregue e confirmada com as mesmas salas.'
   await el('g2r').onclick();await el('yes').onclick()
   assert.equal(posts.length,seen+1);assert.equal(log().at(-1).painel,true)
-  // 21. A escolha automática não achou uma caixa única: a Ponte não escreve e pede o clique.
+  // 21. Ainda não há caixa mostrada nesta conversa: a Ponte não escreve e pede o clique.
   // O clique só vale para o pedido que está esperando, daquela aba e daquela pendência.
   const tell=async(what,tab,token,why)=>{let answer;await heard({ponte:what,pedido:token,motivo:why},{tab:{id:tab}},value=>{answer=value});return answer?.ok===true}
-  const none={ok:false,changed:false,how:'mais de uma caixa'},fine={ok:true,changed:true,how:'colar'}
+  const none={ok:false,changed:false,how:'sem caixa'},fine={ok:true,changed:true,how:'colar'}
   fits=()=>none
   clip='Resposta que só entra depois de o Gustavo mostrar a caixa.'
   seen=writes.length;aims.length=0

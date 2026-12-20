@@ -41,7 +41,8 @@ async function main(){
       </script>`})
     const {chromium}=need('playwright')
     context=await chromium.launchPersistentContext(path.join(work,'perfil'),{executablePath:process.env.CHROME,headless:true,acceptDownloads:true,
-      args:['--no-sandbox','--disable-extensions-except='+ext,'--load-extension='+ext]})
+      // O proxy morto garante que este Chrome não abre conexão com os sites de verdade, nem para adiantar uma conexão.
+      args:['--no-sandbox','--proxy-server=http://127.0.0.1:9','--disable-extensions-except='+ext,'--load-extension='+ext]})
     await context.route('https://chatgpt.com/**',route=>route.fulfill(fake('gpt')))
     await context.route('https://claude.ai/**',route=>route.fulfill(fake('claude')))
     const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:15000})
@@ -178,6 +179,25 @@ async function main(){
     await press('#yes',/Registrada na Ponte/)
     assert.equal(await logged(),3)
     console.log('ok a caixa apontada continuou valendo:',await status())
+    // Caso da revisão da 0.2.6: a página troca a caixa escolhida por uma cópia com todos os atributos, sem mudar de endereço.
+    // A cópia não é a caixa que o Gustavo mostrou: a Ponte não escreve nela e pede o clique de novo.
+    await claude.evaluate(()=>{const el=document.querySelector('#host .ProseMirror');el.replaceWith(el.cloneNode(true))})
+    assert.equal(await marked(),1)
+    const third='Ronan, a terceira: o banco da guilda guarda 1.000 peixes?'
+    await copy(third)
+    await press('#g2r',/clique uma vez dentro da caixa de mensagem do Ronan/)
+    assert.equal(await claude.evaluate('document.querySelector("#host .ProseMirror").innerText.trim()+window.other()'),'')
+    assert.equal(await marked(),0)
+    // A página monta um editor novo no lugar. Com o clique nele, o texto entra.
+    await claude.evaluate(()=>{const host=document.getElementById('host');host.replaceChildren();window.inside=window.tiptap(host)})
+    await claude.click('#host .ProseMirror')
+    await until(/caixa do Ronan.*ENVIEI/)
+    assert.equal(key(await claude.evaluate('window.inside()')),key(toR+third))
+    assert.equal(await claude.evaluate('window.other()'),'')
+    await send(claude)
+    await press('#yes',/Registrada na Ponte/)
+    assert.equal(await logged(),4)
+    console.log('ok caixa trocada por uma cópia: a Ponte pediu o clique de novo')
     // Vincular de novo a conversa do Claude esquece a caixa apontada.
     assert.equal(await marked(),1)
     await worker.evaluate(async url=>{const [tab]=await chrome.tabs.query({url});await bind(tab)},claude.url())
@@ -202,19 +222,19 @@ async function main(){
     assert.equal(key(await claude.evaluate('window.inside()')),key(head+fromJ))
     assert.equal(await claude.evaluate('window.other()'),'')
     console.log('ok depois de ir para o chat do Ronan e mostrar a caixa:',await status())
-    assert.equal(await logged(),3)
+    assert.equal(await logged(),4)
     // Fechar e abrir a Ponte no meio: a mensagem continua esperando o ENVIEI.
     await panel.reload()
     await panel.waitForSelector('#yes',{state:'visible',timeout:8000})
     assert.match(await status(),/sem confirmar, de Gustavo/)
     await press('#yes',/Registrada na Ponte/)
-    assert.equal(await logged(),4)
+    assert.equal(await logged(),5)
     console.log('ok a espera sobreviveu a recarregar, ENVIEI NOS DOIS:',await status())
 
     // As caixas de notas das páginas de mentira ficam depois da caixa de mensagem e nunca podem ser preenchidas.
     for(const page of [gpt,claude]) assert.equal(await page.evaluate('document.getElementById("notas").value+window.other()'),'')
     const {log}=await panel.evaluate(()=>chrome.storage.local.get('log'))
-    assert.deepEqual(log.map(m=>[m.de,m.para,m.painel]),[['guilherme','ronan',false],['ronan','guilherme',false],['guilherme','ronan',false],['gustavo','os dois',false]])
+    assert.deepEqual(log.map(m=>[m.de,m.para,m.painel]),[['guilherme','ronan',false],['ronan','guilherme',false],['guilherme','ronan',false],['guilherme','ronan',false],['gustavo','os dois',false]])
     assert.equal(log[0].texto,fromG)
     await panel.bringToFront()
     const [download]=await Promise.all([panel.waitForEvent('download',{timeout:8000}),panel.click('#save')])
@@ -224,7 +244,7 @@ async function main(){
     console.log('ok registro e arquivo baixado:',download.suggestedFilename(),saved.length,'caracteres')
     assert.deepEqual(errors,[])
     if(shot) await panel.screenshot({path:shot,fullPage:true})
-    console.log('OK: Ponte carregada no Chrome de teste, quatro repasses, pedido de clique cancelado de quatro jeitos, registro e arquivo.')
+    console.log('OK: Ponte carregada no Chrome de teste, cinco repasses, pedido de clique cancelado de quatro jeitos, caixa trocada, registro e arquivo.')
   }finally{
     if(context) await context.close()
     fs.rmSync(work,{recursive:true,force:true})

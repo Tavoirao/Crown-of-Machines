@@ -32,6 +32,8 @@ async function localRoom(origin, expected, text) {
 // Devolve ok (a caixa ficou com o texto inteiro, e só ele), changed (a caixa mudou) e how (o caminho usado ou o motivo da recusa).
 // 0.2.6: só escreve na caixa que o Gustavo mostrou com um clique nesta conversa (chatAim). Não há mais escolha automática,
 // nem com uma caixa só à vista: sem caixa mostrada, devolve "sem caixa" e a Ponte pede o clique.
+// 0.2.7: a escolha é o próprio elemento que recebeu o clique, guardado no contexto da extensão, fora do alcance da página.
+// Uma cópia dele, mesmo com todos os atributos, é outro elemento e não vale. Por isso esta função só roda no contexto da extensão.
 // kind não é mais usado. Continua na lista só para a chamada não mudar.
 async function chatWrite(text, kind, origin, path) {
   const same=()=>!origin||(location.origin===origin&&location.pathname===path)
@@ -39,11 +41,13 @@ async function chatWrite(text, kind, origin, path) {
   if(!same()) return lost
   const shown=e=>{const r=e.getBoundingClientRect();return r.width>120&&r.height>8&&getComputedStyle(e).visibility!=='hidden'}
   const usable=e=>shown(e)&&!e.readOnly&&!e.disabled&&(e.matches('textarea')||e.isContentEditable)
-  // A marca guarda a conversa em que o clique aconteceu. Em outra conversa ela não vale. Duas marcas, por qualquer motivo, também não valem.
-  const here=location.origin+location.pathname
-  const pointed=[...document.querySelectorAll('[data-ponte-caixa]')].filter(e=>usable(e)&&e.getAttribute('data-ponte-caixa')===here)
-  if(pointed.length!==1) return {ok:false,changed:false,how:'sem caixa'}
-  const box=pointed[0]
+  // A escolha vale se o elemento guardado ainda está nesta página, nesta conversa, e à vista.
+  const TAG='data-ponte-caixa',here=location.origin+location.pathname,kept=globalThis.__ponteCaixa
+  const box=kept&&kept.where===here&&kept.el.isConnected&&kept.el.ownerDocument===document&&usable(kept.el)?kept.el:null
+  // A marca data-ponte-caixa é só um aviso visível de qual caixa foi escolhida. Em qualquer outro elemento ela é apagada.
+  for(const stray of document.querySelectorAll('['+TAG+']')) if(stray!==box) stray.removeAttribute(TAG)
+  if(!box) return {ok:false,changed:false,how:'sem caixa'}
+  if(box.getAttribute(TAG)!==here) box.setAttribute(TAG,here)
   const plain=box.matches('textarea')
   const raw=()=>(plain?box.value:box.innerText)||''
   const exact=s=>s.normalize('NFC').replace(/[\u200b\ufeff]+/g,'').replace(/\u00a0/g,' ').replace(/\r\n?/g,'\n').replace(/[ \t]+\n/g,'\n').replace(/\n+/g,'\n').trim()
@@ -100,7 +104,8 @@ async function chatWrite(text, kind, origin, path) {
 }
 
 // Executada na aba de chat quando ainda não há caixa mostrada nesta conversa. Não escreve nada.
-// Espera um clique de verdade do Gustavo dentro de uma caixa de texto e marca essa caixa como a caixa de mensagem desta conversa.
+// Espera um clique de verdade do Gustavo dentro de uma caixa de texto e guarda esse elemento como a caixa de mensagem desta conversa.
+// 0.2.7: o que vale é o elemento guardado em globalThis.__ponteCaixa, no contexto da extensão. O atributo na página é só um aviso.
 // 0.2.5, depois da revisão da 0.2.4. O pedido:
 // - vale para um clique só e para esta conversa;
 // - acaba sozinho depois de 1 minuto (limit), se a conversa mudar, se chegar um pedido novo ou se o painel mandar (chatDisarm);
@@ -110,8 +115,9 @@ function chatAim(origin, path, token, limit=60000) {
   const same=()=>location.origin===origin&&location.pathname===path
   if(!same()) return 'perdida'
   const TAG='data-ponte-caixa',EDIT='[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"],textarea'
+  const forget=()=>{globalThis.__ponteCaixa=null;for(const stale of document.querySelectorAll('['+TAG+']')) stale.removeAttribute(TAG)}
   globalThis.__ponteMira?.stop()
-  for(const stale of document.querySelectorAll('['+TAG+']')) stale.removeAttribute(TAG)
+  forget()
   const say=async message=>{try{return await chrome.runtime.sendMessage({...message,pedido:token})}catch{}}
   const other=event=>{try{return new URL(event.destination.url).pathname!==path}catch{return true}}
   const stop=()=>{
@@ -132,11 +138,13 @@ function chatAim(origin, path, token, limit=60000) {
     if(!same()) return void say({ponte:'fim',motivo:'conversa'})
     const live=(await say({ponte:'clique'}))?.ok===true
     if(!live||!hit.isConnected||!same()) return
-    for(const stale of document.querySelectorAll('['+TAG+']')) stale.removeAttribute(TAG)
+    forget()
+    globalThis.__ponteCaixa={el:hit,where:origin+path}
     hit.setAttribute(TAG,origin+path)
-    // Sair desta conversa apaga a marca. Na volta, a Ponte pede o clique de novo.
+    // Sair desta conversa apaga a escolha. Na volta, a Ponte pede o clique de novo.
     try{navigation.addEventListener('navigate',function leave(event){
       if(!other(event)) return
+      if(globalThis.__ponteCaixa?.el===hit) globalThis.__ponteCaixa=null
       hit.removeAttribute(TAG)
       navigation.removeEventListener('navigate',leave)
     })}catch{}
@@ -153,6 +161,9 @@ function chatAim(origin, path, token, limit=60000) {
 // Com clear, apaga também a caixa que já estava mostrada (ao vincular a conversa de novo e, desde a 0.2.6, ao descartar com NÃO ENVIEI).
 function chatDisarm(clear) {
   globalThis.__ponteMira?.stop()
-  if(clear) for(const stale of document.querySelectorAll('[data-ponte-caixa]')) stale.removeAttribute('data-ponte-caixa')
+  if(clear){
+    globalThis.__ponteCaixa=null
+    for(const stale of document.querySelectorAll('[data-ponte-caixa]')) stale.removeAttribute('data-ponte-caixa')
+  }
   return true
 }

@@ -112,7 +112,7 @@ function transcript(log){
   const two=n=>String(n).padStart(2,'0')
   const stamp=t=>{const d=new Date(t);return two(d.getDate())+'/'+two(d.getMonth()+1)+'/'+d.getFullYear()+' '+two(d.getHours())+':'+two(d.getMinutes())+':'+two(d.getSeconds())}
   const names={guilherme:'GUILHERME (ChatGPT)',ronan:'RONAN (Claude)',gustavo:'GUSTAVO','os dois':'OS DOIS'}
-  const head='CROWN OF MACHINES · PONTE 0.2.6 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
+  const head='CROWN OF MACHINES · PONTE 0.2.7 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
     '\nCada entrada contém a cópia original confirmada no botão ENVIEI. Edições feitas no chat não entram nesta cópia.'+
     '\nA Ponte não confere o envio: vale a confirmação dele. A hora é a da confirmação.'
   const body=log.map(m=>'['+stamp(m.t)+'] '+names[m.de]+' → '+names[m.para]+(m.painel?' · também no diário do painel':'')+'\n\n'+m.texto)
@@ -158,24 +158,24 @@ async function deliver(links,target,text){
   }catch{return 'perdida'}
   if(!await valid()) return 'perdida'
   if(!$('fill').checked) return 'fora'
-  for(const world of ['ISOLATED','MAIN']){
-    let result
-    if(!await valid()) return 'perdida'
-    try{[{result}]=await chrome.scripting.executeScript({target:{tabId:dest.id},world,func:chatWrite,args:[text,target,dest.origin,dest.path]})}catch{return await valid()?'incerta':'perdida'}
-    if(result?.how==='perdida') return 'perdida'
-    if(result?.ok) return 'caixa'
-    if(result?.changed) return 'incerta'
-    if(result?.how==='ocupada') return 'ocupada'
-    if(result?.how==='sem caixa'||result?.how==='mais de uma caixa'){
-      // 0.2.6: ainda não há caixa mostrada nesta conversa. A Ponte não escreve e pede ao Gustavo que mostre a caixa com um clique.
-      // 0.2.5: o pedido fica ligado a esta pendência e a esta aba. Só ele pode ser atendido pelo clique.
-      const token=Date.now().toString(36)+Math.random().toString(36).slice(2,8)
-      let reply
-      try{[{result:reply}]=await chrome.scripting.executeScript({target:{tabId:dest.id},func:chatAim,args:[dest.origin,dest.path,token]})}catch{return 'fora'}
-      if(reply!=='armada') return 'perdida'
-      aims[dest.id]={tab:dest.id,target,token,entry:pending}
-      return 'apontar'
-    }
+  // 0.2.7: uma tentativa só, no contexto da própria extensão (ISOLATED). É lá que fica guardada a caixa que o Gustavo mostrou.
+  // Não há mais segunda tentativa pelo contexto da página: ela só teria a marca para se guiar, e marca pode ser copiada.
+  let result
+  if(!await valid()) return 'perdida'
+  try{[{result}]=await chrome.scripting.executeScript({target:{tabId:dest.id},world:'ISOLATED',func:chatWrite,args:[text,target,dest.origin,dest.path]})}catch{return await valid()?'incerta':'perdida'}
+  if(result?.how==='perdida') return 'perdida'
+  if(result?.ok) return 'caixa'
+  if(result?.changed) return 'incerta'
+  if(result?.how==='ocupada') return 'ocupada'
+  if(result?.how==='sem caixa'){
+    // Ainda não há caixa mostrada nesta conversa. A Ponte não escreve e pede ao Gustavo que mostre a caixa com um clique.
+    // O pedido fica ligado a esta pendência e a esta aba. Só ele pode ser atendido pelo clique.
+    const token=Date.now().toString(36)+Math.random().toString(36).slice(2,8)
+    let reply
+    try{[{result:reply}]=await chrome.scripting.executeScript({target:{tabId:dest.id},world:'ISOLATED',func:chatAim,args:[dest.origin,dest.path,token]})}catch{return 'fora'}
+    if(reply!=='armada') return 'perdida'
+    aims[dest.id]={tab:dest.id,target,token,entry:pending}
+    return 'apontar'
   }
   return 'fora'
 }
@@ -294,7 +294,7 @@ async function forget(entry){
   const keys=entry.para==='os dois'?['gpt','claude']:[who[entry.para]?.tab]
   for(const key of keys){
     const link=links[key]
-    if(link) try{await within(chrome.scripting.executeScript({target:{tabId:link.id},func:chatDisarm,args:[true]}),1500)}catch{}
+    if(link) try{await within(chrome.scripting.executeScript({target:{tabId:link.id},world:'ISOLATED',func:chatDisarm,args:[true]}),1500)}catch{}
   }
 }
 // NÃO ENVIEI: nada é registrado. A mensagem do Gustavo volta para a caixa dele, para corrigir.
@@ -429,7 +429,7 @@ chrome.storage.onChanged.addListener((changes,area)=>{
 async function disarm(only){
   const waiting=Object.values(aims).filter(aim=>!only||aim.target===only)
   for(const aim of waiting) delete aims[aim.tab]
-  for(const aim of waiting) try{await within(chrome.scripting.executeScript({target:{tabId:aim.tab},func:chatDisarm,args:[false]}),1500)}catch{}
+  for(const aim of waiting) try{await within(chrome.scripting.executeScript({target:{tabId:aim.tab},world:'ISOLATED',func:chatDisarm,args:[false]}),1500)}catch{}
 }
 // Mensagem para os dois: entrega de novo ao chat que ficou esperando o clique na caixa. Chamada com busy ligado.
 async function retry(target,links){

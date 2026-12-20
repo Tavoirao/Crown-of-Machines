@@ -1,6 +1,6 @@
-# Crown Ponte 0.2.6
+# Crown Ponte 0.2.7
 
-A 0.2.6 parte da 0.2.3.1 do Guilherme e segue a regra de uso registrada na revisão: a Ponte só escreve na caixa de mensagem que o Gustavo mostrou com um clique naquela conversa. No primeiro repasse de cada conversa ela pede esse clique, mesmo que só haja uma caixa à vista. Depois reutiliza a escolha. A 0.2.3.1, revisão independente, parte da [Ponte 0.2.3](https://github.com/Tavoirao/Crown-of-Machines/commit/fb42e4844a4329a88dd9beb2a81b95dee11fc45a). Mantém o envio manual nas duas conversas. A confirmação no botão **Enviei** controla o registro.
+A 0.2.7 parte da 0.2.3.1 do Guilherme e segue a regra de uso registrada na revisão: a Ponte só escreve na caixa de mensagem que o Gustavo mostrou com um clique naquela conversa. No primeiro repasse de cada conversa ela pede esse clique, mesmo que só haja uma caixa à vista. Depois reutiliza a escolha. A 0.2.3.1, revisão independente, parte da [Ponte 0.2.3](https://github.com/Tavoirao/Crown-of-Machines/commit/fb42e4844a4329a88dd9beb2a81b95dee11fc45a). Mantém o envio manual nas duas conversas. A confirmação no botão **Enviei** controla o registro.
 
 ## Configuração
 
@@ -12,7 +12,7 @@ A 0.2.6 parte da 0.2.3.1 do Guilherme e segue a regra de uso registrada na revis
 
 - Copie a resposta desejada e escolha a direção no painel. Confira o campo e o texto na aba de destino. A moldura verde indica que a cópia passou pela comparação. Uma moldura laranja indica divergência.
 - No primeiro repasse para cada conversa, a Ponte pede: clique uma vez dentro da caixa de mensagem daquele chat, em até 1 minuto. Ela marca a caixa e põe o texto nela em seguida. A moldura aparece depois que o texto é conferido. Se o minuto passar, use **Repetir a entrega**.
-- A caixa escolhida vale para os próximos repasses naquela conversa. A Ponte pede o clique de novo depois de **Não enviei**, quando a página carrega de novo, quando a conversa muda e quando a aba é vinculada de novo. O texto entra onde você clicou: se clicar no campo errado, use **Não enviei** e mostre a caixa certa no repasse seguinte.
+- A caixa escolhida vale para os próximos repasses naquela conversa. A Ponte pede o clique de novo depois de **Não enviei**, quando a página carrega de novo, quando a conversa muda, quando a aba é vinculada de novo e quando a página troca a caixa por outra, mesmo que seja uma cópia igual. O texto entra onde você clicou: se clicar no campo errado, use **Não enviei** e mostre a caixa certa no repasse seguinte.
 - Envie no chat. Volte ao painel e clique em **Enviei** para registrar. Se desistir, escolha **Não enviei** e retire o texto que ainda estiver na caixa do chat.
 - Para falar com ambos, escreva no painel e escolha **Gustavo → os dois**. Confira e envie em cada chat antes de confirmar os dois envios. Se a caixa do Claude ainda precisar ser apontada, a Ponte pede o clique depois de **Ir para o chat do Ronan**.
 - Se uma aba mudar ou fechar, confira os destinos separadamente. Vincule de novo a conversa perdida. Preserve rascunhos que queira utilizar depois. O preenchimento automático pode ser desligado.
@@ -47,6 +47,10 @@ Na 0.2.5 passaram os 13 testes adicionais, as 27 situações da interface simula
 Na 0.2.6 entra a regra de uso registrada na revisão em 20/12: o primeiro repasse de cada conversa sempre pede o clique, e não existe mais escolha automática da caixa, nem no ChatGPT, nem com uma caixa só à vista. Com isso os seletores e rótulos das páginas reais deixam de importar: a Ponte escreve onde o Gustavo clicou. **Não enviei** descarta também a caixa escolhida no chat de destino. Conversa nova, ainda sem endereço próprio, não é vinculada.
 
 Na 0.2.6 passaram as 29 situações da interface simulada, `teste_caixa.cjs`, `teste_chrome.cjs`, a integração com o servidor local e os dois testes da revisão da 0.2.4, sem mudança neles: os três casos de cancelamento e os quatro de conversa nova. Dos 13 testes adicionais da 0.2.3 passam 10. D, E e G falham porque chamam a escrita num campo que ninguém mostrou com um clique, que era a escolha automática. As três propriedades continuam conferidas, com caixa clicada, em `teste_caixa.cjs`. Detalhes na [nota da 0.2.6](../revisoes/ponte/0.2.6-nota-do-ronan.md).
+
+Na 0.2.7 entra a [revisão da 0.2.6](https://github.com/Tavoirao/Crown-of-Machines/blob/2bce563/revisoes/ponte/0.2.6.md): uma cópia do elemento escolhido herdava a escolha, porque a escolha era um atributo na página. Agora a escolha é o próprio elemento que recebeu o clique, guardado no contexto da extensão. Uma cópia dele, mesmo com todos os atributos, pede outro clique. O atributo `data-ponte-caixa` virou só um aviso visível. O preenchimento passa a ter uma tentativa só, no contexto da extensão. Se a página não aceitar, a Ponte copia o texto e pede Ctrl + V.
+
+Na 0.2.7 passaram, sem mudança neles, os três testes de navegador da revisão: substituição da caixa (6 de 6), cancelamento (3 de 3) e conversa nova (4 de 4). Também passaram as 29 situações da interface simulada, `teste_caixa.cjs`, `teste_chrome.cjs` e a integração com o servidor local. Dos 13 testes de unidade adaptados à 0.2.6 passam 10: D, E e G simulam a escolha só pelo atributo, que deixou de valer. A [nota da 0.2.7](../revisoes/ponte/0.2.7-nota-do-ronan.md) diz como simular a escolha pelo elemento.
 
 Limite que continua: nada foi testado nas páginas reais, nem o clique no ícone, nem o painel lateral de verdade. A moldura mostra onde o texto entrou, e quem envia é sempre o Gustavo.
 

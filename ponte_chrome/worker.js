@@ -16,6 +16,6 @@ async function bind(tab){
     link.doc=reply.documentId
   }
   // Vincular de novo uma conversa cancela o pedido de clique que estivesse esperando nela e esquece a caixa apontada.
-  if(role!=='sala') await chrome.scripting.executeScript({target:{tabId:tab.id},func:chatDisarm,args:[true]}).catch(()=>{})
+  if(role!=='sala') await chrome.scripting.executeScript({target:{tabId:tab.id},world:'ISOLATED',func:chatDisarm,args:[true]}).catch(()=>{})
   await chrome.storage.session.set({[name]:link,notice:'Aba vinculada. Confira a lista acima.'})
 }

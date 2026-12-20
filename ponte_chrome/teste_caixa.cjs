@@ -1,6 +1,7 @@
 // Testa chatWrite, chatAim e chatDisarm em caixas de mensagem de verdade, num Chrome sem janela. NÃO abre os sites dos chats.
 // Editores usados: ProseMirror, Tiptap (que é um ProseMirror) e textarea.
-// Regra da 0.2.6: a Ponte só escreve na caixa que o Gustavo mostrou com um clique naquela conversa. Sem clique, não escreve em lugar nenhum.
+// Regra: a Ponte só escreve na caixa que o Gustavo mostrou com um clique naquela conversa. Sem clique, não escreve em lugar nenhum.
+// Desde a 0.2.7 a escolha é o próprio elemento clicado. Uma cópia dele, mesmo com todos os atributos, não vale.
 // Cada página tem também caixas de notas. Cada caso roda nos dois "mundos" em que a extensão pode rodar (ISOLATED e MAIN).
 // Precisa, numa pasta à parte: npm i playwright esbuild @tiptap/core @tiptap/starter-kit @tiptap/pm prosemirror-schema-basic
 // Uso: node teste_caixa.cjs <pasta com node_modules>   (CHROME=/caminho/do/chrome se não for o padrão)
@@ -62,7 +63,8 @@ async function main(){
       }
       </script>`)
     const {chromium}=need('playwright')
-    const browser=await chromium.launch({...(process.env.CHROME?{executablePath:process.env.CHROME}:{channel:'chrome'}),args:['--no-sandbox']})
+    // O proxy morto garante que este Chrome não abre conexão com site nenhum, nem para adiantar uma conexão. As páginas vêm deste arquivo.
+    const browser=await chromium.launch({...(process.env.CHROME?{executablePath:process.env.CHROME}:{channel:'chrome'}),args:['--no-sandbox','--proxy-server=http://127.0.0.1:9']})
     // Com "base", a mesma página é servida num endereço https de mentira, para o teste poder trocar de conversa com pushState.
     const open=async(hash,world,base)=>{
       const page=await browser.newPage()
@@ -177,9 +179,12 @@ async function main(){
           await page.click('#host2 .ProseMirror')
           assert.equal(await marks(),1)
           assert.equal(await page.evaluate('document.querySelector("#host2 .ProseMirror").hasAttribute("data-ponte-caixa")'),false)
-          // Duas marcas na página, por qualquer motivo: nenhuma vale, e a Ponte volta a pedir o clique.
+          // A marca copiada para outro campo não vale nada: o que vale é o elemento clicado.
+          // A marca indevida é apagada, o texto não entra lá, e a caixa escolhida continua sendo a mesma (aqui, ainda ocupada).
           await page.evaluate(()=>document.querySelector('#host2 .ProseMirror').setAttribute('data-ponte-caixa',location.origin+location.pathname))
-          assert.deepEqual(await write(second,'claude'),none)
+          assert.deepEqual(await write(second,'claude'),{ok:false,changed:false,how:'ocupada'})
+          assert.equal(await marks(),1)
+          assert.equal(await page.evaluate('document.querySelector("#host2 .ProseMirror").hasAttribute("data-ponte-caixa")'),false)
           assert.equal(await page.evaluate('window.two()+window.notes()'),'')
           // Quem escolhe é o Gustavo: se ele clicar no campo de notas com o pedido esperando, é lá que o texto entra.
           // Para trocar, ele vincula a conversa de novo (que apaga a escolha) ou descarta com NÃO ENVIEI.
@@ -192,6 +197,35 @@ async function main(){
           await page.close()
         }
         console.log('ok caixa mostrada      ',world.padEnd(9),'só a caixa clicada recebe o texto')
+        // Caso da revisão da 0.2.6: a página troca a caixa escolhida sem mudar de endereço.
+        // Um elemento novo, ou uma cópia com todos os atributos, não é a caixa que o Gustavo mostrou: a Ponte não escreve e pede o clique de novo.
+        for(const [hash,kind,box] of [['gpt-antigo','gpt','#prompt-textarea'],['claude','claude','#host .ProseMirror']]) for(const how of ['novo','copia']){
+          const {page,write,marks,choose}=await open(hash,world)
+          await choose(box)
+          assert.equal((await write(first,kind)).ok,true)
+          await page.evaluate('window.inside.clear()')
+          await page.evaluate(([box,how])=>{
+            const old=document.querySelector(box)
+            const fresh=how==='copia'?old.cloneNode(true):document.createElement(old.tagName)
+            if(how==='novo'){fresh.id=old.id;fresh.className=old.className;fresh.style.cssText=old.style.cssText||'min-height:40px';if(old.isContentEditable) fresh.contentEditable='true'}
+            if('value' in fresh) fresh.value=''
+            old.replaceWith(fresh)
+            window.inside=()=>('value' in fresh?fresh.value:fresh.innerText).trim()
+          },[box,how])
+          // A cópia carrega a marca visível. Ela não vale, e some na primeira tentativa.
+          assert.equal(await marks(),how==='copia'?1:0)
+          assert.deepEqual(await write(second,kind),none,hash+' '+how+' '+world+': escreveu na caixa trocada sem clique')
+          assert.equal(await page.evaluate('window.inside()+window.notes()'),'',hash+' '+how+' '+world)
+          assert.equal(await marks(),0)
+          // Com o clique na caixa que está na página agora, o texto entra nela.
+          await choose(box)
+          const reply=await write(second,kind)
+          assert.equal(reply.changed,true,hash+' '+how+' '+world+': '+JSON.stringify(reply))
+          assert.ok((await page.evaluate('window.inside()')).includes('Pescar 30 peixes'))
+          assert.equal(await page.evaluate('window.notes()'),'')
+          await page.close()
+        }
+        console.log('ok caixa trocada       ',world.padEnd(9),'elemento novo ou cópia com os mesmos atributos pede outro clique')
         // 7. Casos da revisão da 0.2.4: pedido cancelado, painel sem pedido esperando e vínculo refeito. Clique atrasado nas notas não marca nada.
         {
           const {page,write,aim,disarm,marks,sent,empty}=await open('duas',world)
