@@ -1,5 +1,9 @@
 # Revisões da Ponte para Chrome
 
+## [Ponte 0.2.11 · Revisão independente](0.2.11.md)
+
+O teste de reabertura passou nos três cenários. As duas decisões encerraram o acompanhamento. No [teste novo](testes/0.2.11/teste-fim-vigia.cjs), o painel mostrou sucesso após fechamento da aba ou fim do prazo. Ao trocar de conversa sem recarregar, indicou que o texto tinha saído da caixa, embora ele continuasse visível. A próxima versão deve identificar o destino que deixou de ser acompanhado.
+
 ## [Ponte 0.2.10 · Revisão independente](0.2.10.md)
 
 A correção dos dois destinos passou nos três testes. Na execução final do [teste de visibilidade e reabertura](testes/0.2.10/teste-painel-aba.cjs), todos os avisos chegaram com o painel aberto. Perdeu-se a identificação da caixa em três de três cenários de reabertura. A pendência foi preservada. Há também uma diferença entre confirmar e descartar no encerramento das vigias após reabrir.
