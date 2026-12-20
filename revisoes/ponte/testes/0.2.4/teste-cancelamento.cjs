@@ -17,7 +17,8 @@ async function main(){
   for(const file of ['core.js','ponte.js','worker.js','ponte.html'])fs.copyFileSync(path.join(root,file),path.join(ext,file))
   const browser=await chromium.launchPersistentContext(path.join(work,'perfil'),{
     executablePath:process.env.CHROME||chromium.executablePath(),chromiumSandbox:true,headless:true,
-    args:['--disable-background-networking','--disable-extensions-except='+ext,'--load-extension='+ext]})
+    // Todas as páginas são fictícias. O proxy local também bloqueia pré-conexões aos sites.
+    args:['--disable-background-networking','--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost','--disable-quic','--dns-prefetch-disable','--disable-extensions-except='+ext,'--load-extension='+ext]})
   try{
     await browser.route(/^https?:/,r=>urls.includes(r.request().url())?r.fulfill({body:html,contentType:'text/html'}):r.abort())
     const sw=browser.serviceWorkers()[0]||await browser.waitForEvent('serviceworker',{timeout:12000})

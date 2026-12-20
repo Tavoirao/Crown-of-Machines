@@ -1,10 +1,14 @@
 # Revisões da Ponte para Chrome
 
+## [Ponte 0.2.7 · Revisão independente](0.2.7.md)
+
+A correção da caixa copiada passou nas seis verificações. Também passaram os 13 testes adaptados, os 29 cenários do projeto e os sete casos de cancelamento e mudança de conversa. No [teste de foco e preenchimento](testes/0.2.7/teste-foco.cjs), a recusa de colagem funcionou nos dois destinos simulados. A restauração de rascunho e a substituição da caixa durante a escrita ainda causam perda de texto ou indicação incorreta de sucesso. Passaram 2 de 8 verificações novas.
+
 ## [Ponte 0.2.6 · Revisão independente](0.2.6.md)
 
 O clique inicial foi confirmado para **os dois chats**. Passaram os 29 cenários do projeto, os 13 [testes de regressão atualizados](testes/0.2.6/revisao-ponte.cjs) e os sete casos de cancelamento e mudança de conversa. O novo [teste de substituição do campo](testes/0.2.6/teste-substituicao.cjs) detectou uma exceção quando a página copia o elemento escolhido com todos os atributos. Quatro das seis verificações desse teste passaram.
 
-## Comportamento aprovado para a próxima revisão
+## Comportamento aprovado para a escolha do campo
 
 O primeiro preenchimento em cada conversa exige um clique na caixa correta, mesmo se houver um único editor visível. A Ponte pode reutilizar essa escolha para os próximos repasses no mesmo campo da mesma conversa. O envio continua manual.
 
