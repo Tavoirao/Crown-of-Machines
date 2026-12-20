@@ -8,7 +8,7 @@ const chatName={gpt:'Guilherme',claude:'Ronan'}
 const UNBOUND='Falta vincular. Abra a conversa do ChatGPT e a do Claude e clique no ícone da Ponte em cada uma.'
 const AFTER=' Depois de enviar, clique em ENVIEI aqui na Ponte.'
 const FIRST='Antes, diga se a mensagem anterior foi enviada: clique em ENVIEI ou em NÃO ENVIEI.'
-let busy=false,ready=false,panel=false,last='',doubt='',redo=null,pair=null,pending=null,armed=0,asked={}
+let busy=false,ready=false,panel=false,last='',doubt='',redo=null,pair=null,pending=null,armed=0,asked={},aims={}
 const note=text=>{$('status').textContent=text}
 const show=(id,on)=>{$(id).style.display=on?'block':'none'}
 const flat=text=>text.replace(/\s+/g,' ').trim()
@@ -112,7 +112,7 @@ function transcript(log){
   const two=n=>String(n).padStart(2,'0')
   const stamp=t=>{const d=new Date(t);return two(d.getDate())+'/'+two(d.getMonth()+1)+'/'+d.getFullYear()+' '+two(d.getHours())+':'+two(d.getMinutes())+':'+two(d.getSeconds())}
   const names={guilherme:'GUILHERME (ChatGPT)',ronan:'RONAN (Claude)',gustavo:'GUSTAVO','os dois':'OS DOIS'}
-  const head='CROWN OF MACHINES · PONTE 0.2.4 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
+  const head='CROWN OF MACHINES · PONTE 0.2.5 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
     '\nCada entrada contém a cópia original confirmada no botão ENVIEI. Edições feitas no chat não entram nesta cópia.'+
     '\nA Ponte não confere o envio: vale a confirmação dele. A hora é a da confirmação.'
   const body=log.map(m=>'['+stamp(m.t)+'] '+names[m.de]+' → '+names[m.para]+(m.painel?' · também no diário do painel':'')+'\n\n'+m.texto)
@@ -134,6 +134,7 @@ function wait(){
 async function release(){
   await chrome.storage.local.remove('pending')
   pending=redo=pair=null;asked={}
+  await disarm()
   for(const id of ['yes','no','again','other','manual']) show(id,false)
   $('manual').value=''
   closePaste()
@@ -167,7 +168,12 @@ async function deliver(links,target,text){
     if(result?.how==='ocupada') return 'ocupada'
     if(result?.how==='sem caixa'||result?.how==='mais de uma caixa'){
       // 0.2.4: a escolha automática não achou uma caixa única. A Ponte não escreve e pede ao Gustavo que aponte a caixa com um clique.
-      try{await chrome.scripting.executeScript({target:{tabId:dest.id},func:chatAim,args:[dest.origin,dest.path]})}catch{return 'fora'}
+      // 0.2.5: o pedido fica ligado a esta pendência e a esta aba. Só ele pode ser atendido pelo clique.
+      const token=Date.now().toString(36)+Math.random().toString(36).slice(2,8)
+      let reply
+      try{[{result:reply}]=await chrome.scripting.executeScript({target:{tabId:dest.id},func:chatAim,args:[dest.origin,dest.path,token]})}catch{return 'fora'}
+      if(reply!=='armada') return 'perdida'
+      aims[dest.id]={tab:dest.id,target,token,entry:pending}
       return 'apontar'
     }
   }
@@ -178,7 +184,7 @@ const said={
   incerta:name=>'Coloquei na caixa do '+name+', mas não consegui conferir: o que ficou lá não bate com o texto copiado. Olhe antes de enviar. Se estiver errado, apague lá e clique em NÃO ENVIEI.',
   copiada:name=>'Está copiado. Clique na caixa do '+name+', Ctrl + V e Enter.',
   manual:name=>'Copie o texto de baixo com Ctrl + C e cole no chat do '+name+'.',
-  apontar:name=>'Me mostre a caixa: clique uma vez dentro da caixa de mensagem do '+name+'. O texto entra sozinho em seguida.',
+  apontar:name=>'Me mostre a caixa: clique uma vez dentro da caixa de mensagem do '+name+', em até 1 minuto. O texto entra sozinho em seguida.',
   ocupada:name=>'A caixa do '+name+' já tem um texto. Não misturei. Apague o que está lá e clique em “Repetir a entrega”.',
   perdida:name=>'A aba do '+name+' mudou ou fechou. Abra a conversa dele, clique no ícone da Ponte e depois em “Repetir a entrega”.'}
 async function finish(links,target,out,name){
@@ -189,7 +195,7 @@ async function finish(links,target,out,name){
   if(redo) $('again').textContent='Repetir a entrega ao '+name
   show('manual',state==='manual')
   if(state==='manual'){$('manual').value=out;$('manual').select()}
-  note(said[state](name)+(pending&&state!=='perdida'&&state!=='ocupada'&&state!=='apontar'?AFTER:''))
+  note(said[state](name)+(state==='apontar'?' Se passar do tempo, clique em “Repetir a entrega”.':pending&&state!=='perdida'&&state!=='ocupada'?AFTER:''))
   return state
 }
 
@@ -317,28 +323,36 @@ $('both').onclick=async()=>{
     redo=null;show('again',false)
     asked={}
     for(const [key,state] of [['gpt',g],['claude',r]]) if(state==='apontar') asked[key]=out
+    // 0.2.5: a aba do Ronan não fica na frente. O pedido de clique dela é cancelado agora e refeito quando Gustavo for para lá.
+    if(r==='apontar') await disarm('claude')
     pair=r!=='perdida'
     $('other').textContent='Ir para o chat do Ronan'
     show('other',pair)
+    const point=front=>front?'clique uma vez dentro da caixa de mensagem dele, em até 1 minuto, que o texto entra sozinho':'eu peço para você mostrar a caixa quando chegar lá'
     if(g==='perdida'||r==='perdida'){
-      const report=(name,state)=>name+': '+(state==='perdida'?'a aba mudou ou fechou. Confira o destino e vincule a conversa novamente.':state==='fora'?'A caixa não foi preenchida. Confira as duas conversas.':state==='ocupada'?'Há um rascunho. Confira antes de prosseguir.':said[state](name))
-      return note(report('Guilherme',g)+' '+report('Ronan',r)+' Confirme somente quando as duas mensagens tiverem sido enviadas.')
+      const report=(name,state,front)=>name+': '+(state==='perdida'?'a aba mudou ou fechou. Confira o destino e vincule a conversa novamente.':state==='fora'?'A caixa não foi preenchida. Confira as duas conversas.':state==='ocupada'?'Há um rascunho. Confira antes de prosseguir.':state==='apontar'?point(front)+'.':said[state](name))
+      return note(report('Guilherme',g,true)+' '+report('Ronan',r,false)+' Confirme somente quando as duas mensagens tiverem sido enviadas.')
     }
-    const tell=state=>state==='caixa'?'já está na caixa, é só enviar':state==='incerta'?'está na caixa, mas confira se entrou inteiro'
-      :state==='apontar'?'clique uma vez dentro da caixa de mensagem dele, que o texto entra sozinho'
+    const tell=(state,front)=>state==='caixa'?'já está na caixa, é só enviar':state==='incerta'?'está na caixa, mas confira se entrou inteiro'
+      :state==='apontar'?point(front)
       :(state==='ocupada'?'a caixa já tinha um texto, então apague o que está lá e ':'')+(copied?'cole com Ctrl + V e Enter':'cole o texto de baixo')
-    note('Guilherme: '+tell(g)+'. Ronan: '+tell(r)+'. Comece pelo Guilherme e depois clique em “Ir para o chat do Ronan”. Quando tiver enviado nos dois, clique em ENVIEI NOS DOIS.')
+    note('Guilherme: '+tell(g,true)+'. Ronan: '+tell(r,false)+'. Comece pelo Guilherme e depois clique em “Ir para o chat do Ronan”. Quando tiver enviado nos dois, clique em ENVIEI NOS DOIS.')
   }catch(error){
     note('Deu erro e parei: '+(error?.message||'sem detalhe')+'.')
   }finally{busy=false;update()}
 }
 $('other').onclick=async()=>{
   if(busy||!pair) return
-  const links=await check()
-  if(!links) return note(UNBOUND)
-  try{await chrome.tabs.update(links.claude.id,{active:true})}catch{return note(UNBOUND)}
-  pair=null;show('other',false)
-  note('Agora é no chat do Ronan. Quando tiver enviado nos dois, clique em ENVIEI NOS DOIS.')
+  busy=true;update()
+  try{
+    const links=await check()
+    if(!links) return note(UNBOUND)
+    try{await chrome.tabs.update(links.claude.id,{active:true})}catch{return note(UNBOUND)}
+    pair=null;show('other',false)
+    // 0.2.5: se a caixa do Ronan ainda não foi apontada, o pedido de clique começa agora, com a aba dele na frente.
+    if(asked.claude) return await retry('claude',links)
+    note('Agora é no chat do Ronan. Quando tiver enviado nos dois, clique em ENVIEI NOS DOIS.')
+  }finally{busy=false;update()}
 }
 
 $('save').onclick=async()=>{
@@ -354,6 +368,7 @@ $('save').onclick=async()=>{
 $('reset').onclick=async()=>{
   await chrome.storage.session.clear()
   redo=pair=null;asked={};doubt=''
+  await disarm()
   for(const id of ['again','other','manual']) show(id,false)
   $('manual').value=''
   closePaste()
@@ -388,6 +403,7 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   const moved=changes.gpt||changes.claude
   if(moved){
     redo=pair=null;asked={}
+    disarm()
     for(const id of ['again','other','manual']) show(id,false)
     $('manual').value=''
     closePaste()
@@ -397,24 +413,73 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   else if(pending&&pending.rooms&&(changes.guilherme||changes.ronan)) note('As salas do painel mudaram e ainda há uma mensagem à espera. Ela não vai entrar no diário novo. Diga se foi enviada: ENVIEI ou NÃO ENVIEI.')
   else if(changes.notice) note(changes.notice.newValue||'')
 })
-// 0.2.4. A página avisa quando Gustavo aponta a caixa de mensagem (chatAim). A entrega que esperava por isso naquela aba continua sozinha.
-chrome.runtime?.onMessage?.addListener(async(message,sender)=>{
-  if(message?.ponte!=='caixa'||busy||!pending) return
-  const links=await check()
-  if(!links) return
-  const from=sender?.tab?.id
-  if(redo&&links[redo.target].id===from) return $('again').onclick()
-  const target=Object.keys(asked).find(key=>links[key].id===from)
-  if(!target) return
+// 0.2.5. Cancela os pedidos de clique que ainda estavam esperando (todos, ou só o de um chat).
+// Chamado ao descartar, confirmar, desvincular e quando as conversas vinculadas mudam.
+// O pedido sai da lista antes de qualquer espera: a partir daí o painel responde "não" a um clique dele, mesmo que a página demore a ser avisada.
+async function disarm(only){
+  const waiting=Object.values(aims).filter(aim=>!only||aim.target===only)
+  for(const aim of waiting) delete aims[aim.tab]
+  for(const aim of waiting) try{await within(chrome.scripting.executeScript({target:{tabId:aim.tab},func:chatDisarm,args:[false]}),1500)}catch{}
+}
+// Mensagem para os dois: entrega de novo ao chat que ficou esperando o clique na caixa. Chamada com busy ligado.
+async function retry(target,links){
+  const out=asked[target],name=chatName[target],END=' Quando tiver enviado nos dois, clique em ENVIEI NOS DOIS.'
+  const state=await deliver(links,target,out)
+  if(state==='apontar') return note(said.apontar(name)+END)
+  delete asked[target]
+  if(state==='caixa') return note('Agora o texto está na caixa do '+name+'. Confira e envie.'+END)
+  if(state==='incerta') return note(said.incerta(name))
+  $('manual').value=out;show('manual',true)
+  note((state==='ocupada'?'A caixa do '+name+' já tem um texto. Não misturei. Apague o que está lá e cole o texto de baixo.'
+    :state==='perdida'?'A aba do '+name+' mudou ou fechou. Abra a conversa dele e clique no ícone da Ponte. Depois copie o texto de baixo e cole lá.'
+    :'Não consegui pôr na caixa do '+name+'. Copie o texto de baixo com Ctrl + C e cole no chat dele.')+END)
+}
+// Depois que Gustavo aponta a caixa, a entrega que esperava por isso naquela aba continua sozinha.
+async function resume(aim){
+  delete aims[aim.tab]
+  if(redo&&redo.target===aim.target) return $('again').onclick()
+  if(!asked[aim.target]) return
   busy=true;update()
   try{
-    const out=asked[target],name=chatName[target]
-    delete asked[target]
-    const state=await deliver(links,target,out)
-    note(state==='caixa'?'Agora o texto está na caixa do '+name+'. Confira e envie. Quando tiver enviado nos dois, clique em ENVIEI NOS DOIS.'
-      :(said[state]||said.copiada)(name))
+    const links=await check()
+    if(!links) return note(UNBOUND)
+    await retry(aim.target,links)
   }finally{busy=false;update()}
+}
+// O pedido acabou sem clique: o tempo passou ou a conversa mudou (aviso da página), a página carregou de novo ou a aba fechou.
+// Tira o pedido da lista e troca o recado na tela. Não escreve nem marca nada.
+function ended(aim,why){
+  delete aims[aim.tab]
+  if(busy||pending!==aim.entry) return
+  const name=chatName[aim.target],gone=why==='conversa'
+  const cause=why==='pagina'?'A página do '+name+' carregou de novo.':'O tempo do clique passou.'
+  if(redo&&redo.target===aim.target)
+    return note(gone?said.perdida(name):cause+' Clique em “Repetir a entrega ao '+name+'” e depois dentro da caixa de mensagem dele.')
+  const out=asked[aim.target]
+  if(!out) return
+  delete asked[aim.target]
+  $('manual').value=out;show('manual',true)
+  note((gone?'A conversa do '+name+' mudou ou fechou. Volte a ela e clique no ícone da Ponte. Depois copie o texto de baixo e cole lá.'
+    :cause+' Copie o texto de baixo com Ctrl + C e cole no chat do '+name+'.')+' Quando tiver enviado nos dois, clique em ENVIEI NOS DOIS.')
+}
+// A página pergunta ("clique") se o pedido ainda está esperando, avisa ("caixa") que marcou a caixa, ou avisa ("fim") que o pedido acabou.
+// O clique só vale para o pedido desta aba e desta pendência. Pedido encerrado ou de outra pendência: a resposta é não.
+// Uma Ponte que não fez o pedido não responde nada. Painel fechado: ninguém responde, e a página ignora o clique.
+chrome.runtime?.onMessage?.addListener((message,sender,reply)=>{
+  const aim=Object.values(aims).find(a=>a.tab===sender?.tab?.id)
+  if(!aim||message?.pedido!==aim.token) return
+  const live=!busy&&!!pending&&aim.entry===pending
+  if(message.ponte==='clique') reply?.({ok:live})
+  else if(message.ponte==='caixa'&&live) return resume(aim)
+  else if(message.ponte==='fim') ended(aim,message.motivo)
 })
-chrome.tabs.onRemoved.addListener(()=>check())
-chrome.tabs.onUpdated.addListener((id,change)=>{if(change.status==='complete'||change.url) check()})
+chrome.tabs.onRemoved.addListener(id=>{
+  if(aims[id]) ended(aims[id],'conversa')
+  check()
+})
+chrome.tabs.onUpdated.addListener((id,change)=>{
+  // 0.2.5: a página que esperava o clique carregou de novo. O pedido acabou junto com ela.
+  if(change.status==='loading'&&aims[id]) ended(aims[id],'pagina')
+  if(change.status==='complete'||change.url) check()
+})
 check()

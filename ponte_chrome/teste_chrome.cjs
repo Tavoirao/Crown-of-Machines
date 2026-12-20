@@ -71,11 +71,46 @@ async function main(){
     const toG='[Ponte · Ronan (Claude) para Guilherme (ChatGPT) · repassado pelo Gustavo]'
     // Na página de mentira do Claude há dois editores do mesmo tipo: a caixa de mensagem e um campo de notas.
     // A escolha automática recusa. A Ponte pede o clique, e só a caixa clicada recebe o texto.
+    const marked=()=>claude.evaluate('document.querySelectorAll("[data-ponte-caixa]").length')
+    const late=async()=>{await claude.click('#host2 .ProseMirror');await claude.waitForTimeout(300);assert.equal(await marked(),0)}
+    // Casos da revisão da 0.2.4. Em todos, um clique atrasado nas notas não pode marcar nada.
+    // (a) O pedido de clique é descartado com NÃO ENVIEI.
     await copy(fromG)
     await press('#g2r',/clique uma vez dentro da caixa de mensagem do Ronan/)
+    await press('#no',/Descartada/)
+    await late()
+    // (b) A Ponte é fechada e aberta de novo com o pedido esperando. Ela não conhece mais o pedido, e o clique é ignorado.
+    await copy(fromG)
+    await press('#g2r',/clique uma vez dentro da caixa de mensagem do Ronan/)
+    await panel.reload()
+    await panel.waitForSelector('#no',{state:'visible',timeout:8000})
+    await late()
+    await press('#no',/Descartada/)
+    console.log('ok pedido descartado e Ponte reaberta: o clique atrasado não marcou nada')
+    // (c) A página do chat é recarregada com o pedido esperando. A Ponte troca o recado.
+    await copy(fromG)
+    await press('#g2r',/clique uma vez dentro da caixa de mensagem do Ronan/)
+    await claude.reload()
+    await until(/A página do Ronan carregou de novo/)
+    console.log('ok a página recarregou com o pedido esperando:',await status())
+    await late()
+    await press('#no',/Descartada/)
+    // (d) A conversa muda com o pedido esperando. A página avisa, a Ponte troca o recado, e o clique na volta não marca nada.
+    await copy(fromG)
+    await press('#g2r',/clique uma vez dentro da caixa de mensagem do Ronan/)
+    await claude.evaluate(()=>history.pushState({},'','/chat/outra-conversa'))
+    await until(/A aba do Ronan mudou ou fechou/)
+    console.log('ok a conversa mudou com o pedido esperando:',await status())
+    await claude.evaluate(()=>history.back())
+    await claude.waitForURL('https://claude.ai/chat/def-456')
+    await late()
+    // De volta à conversa certa, "Repetir a entrega" faz um pedido novo, e o clique na caixa de mensagem vale.
+    await panel.waitForSelector('#again:not([disabled])',{timeout:8000})
+    await press('#again',/clique uma vez dentro da caixa de mensagem do Ronan/)
     assert.equal(await claude.evaluate('window.inside()+window.other()'),'')
     await claude.click('#host .ProseMirror')
     await until(/caixa do Ronan.*ENVIEI/)
+    assert.equal(await marked(),1)
     assert.equal(key(await claude.evaluate('window.inside()')),key(toR+fromG))
     assert.equal(await gpt.evaluate('window.inside()'),'')
     assert.equal(await claude.evaluate('document.visibilityState'),'visible')
@@ -112,29 +147,53 @@ async function main(){
     assert.equal(await logged(),2)
     console.log('ok Ronan → Guilherme depois de esvaziar a caixa:',await status())
 
+    // A caixa apontada continua valendo no repasse seguinte: desta vez a Ponte não pede clique.
+    const more='Ronan, mais uma: quantos peixes cabem no banco da guilda?'
+    await copy(more)
+    await press('#g2r',/caixa do Ronan.*ENVIEI/)
+    assert.equal(key(await claude.evaluate('window.inside()')),key(toR+more))
+    assert.equal(await claude.evaluate('window.other()'),'')
+    await send(claude)
+    await press('#yes',/Registrada na Ponte/)
+    assert.equal(await logged(),3)
+    console.log('ok a caixa apontada continuou valendo:',await status())
+    // Vincular de novo a conversa do Claude esquece a caixa apontada.
+    assert.equal(await marked(),1)
+    await worker.evaluate(async url=>{const [tab]=await chrome.tabs.query({url});await bind(tab)},claude.url())
+    assert.equal(await marked(),0)
+    // Para os dois, com a caixa do Ronan ainda por apontar: o Guilherme recebe na hora.
+    // O pedido de clique no chat do Ronan só começa quando o Gustavo vai para lá. Antes disso, um clique nas notas dele não marca nada.
     await panel.bringToFront()
     await panel.fill('#mine',fromJ)
-    await press('#both',/Comece pelo Guilherme/)
+    await press('#both',/Ronan: eu peço para você mostrar a caixa quando chegar lá.*Comece pelo Guilherme/)
     const head='[Ponte · Gustavo para os dois · mesmo texto nos dois chats]'
     assert.equal(key(await gpt.evaluate('window.inside()')),key(head+fromJ))
-    assert.equal(key(await claude.evaluate('window.inside()')),key(head+fromJ))
     assert.equal(await gpt.evaluate('document.visibilityState'),'visible')
-    console.log('ok Gustavo → os dois:',await status())
-    await press('#other',/chat do Ronan/)
+    await claude.click('#host2 .ProseMirror')
+    await claude.waitForTimeout(250)
+    assert.equal(await marked(),0)
+    assert.equal(await claude.evaluate('window.inside()+window.other()'),'')
+    console.log('ok Gustavo → os dois, Guilherme já recebeu:',await status())
+    await press('#other',/Me mostre a caixa.*Ronan/)
     assert.equal(await claude.evaluate('document.visibilityState'),'visible')
-    assert.equal(await logged(),2)
+    await claude.click('#host .ProseMirror')
+    await until(/Agora o texto está na caixa do Ronan/)
+    assert.equal(key(await claude.evaluate('window.inside()')),key(head+fromJ))
+    assert.equal(await claude.evaluate('window.other()'),'')
+    console.log('ok depois de ir para o chat do Ronan e mostrar a caixa:',await status())
+    assert.equal(await logged(),3)
     // Fechar e abrir a Ponte no meio: a mensagem continua esperando o ENVIEI.
     await panel.reload()
     await panel.waitForSelector('#yes',{state:'visible',timeout:8000})
     assert.match(await status(),/sem confirmar, de Gustavo/)
     await press('#yes',/Registrada na Ponte/)
-    assert.equal(await logged(),3)
+    assert.equal(await logged(),4)
     console.log('ok a espera sobreviveu a recarregar, ENVIEI NOS DOIS:',await status())
 
     // As caixas de notas das páginas de mentira ficam depois da caixa de mensagem e nunca podem ser preenchidas.
     for(const page of [gpt,claude]) assert.equal(await page.evaluate('document.getElementById("notas").value+window.other()'),'')
     const {log}=await panel.evaluate(()=>chrome.storage.local.get('log'))
-    assert.deepEqual(log.map(m=>[m.de,m.para,m.painel]),[['guilherme','ronan',false],['ronan','guilherme',false],['gustavo','os dois',false]])
+    assert.deepEqual(log.map(m=>[m.de,m.para,m.painel]),[['guilherme','ronan',false],['ronan','guilherme',false],['guilherme','ronan',false],['gustavo','os dois',false]])
     assert.equal(log[0].texto,fromG)
     await panel.bringToFront()
     const [download]=await Promise.all([panel.waitForEvent('download',{timeout:8000}),panel.click('#save')])
@@ -144,7 +203,7 @@ async function main(){
     console.log('ok registro e arquivo baixado:',download.suggestedFilename(),saved.length,'caracteres')
     assert.deepEqual(errors,[])
     if(shot) await panel.screenshot({path:shot,fullPage:true})
-    console.log('OK: Ponte carregada no Chrome de teste, três repasses, registro e arquivo.')
+    console.log('OK: Ponte carregada no Chrome de teste, quatro repasses, pedido de clique cancelado de quatro jeitos, registro e arquivo.')
   }finally{
     if(context) await context.close()
     fs.rmSync(work,{recursive:true,force:true})

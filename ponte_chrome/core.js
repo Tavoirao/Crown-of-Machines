@@ -37,7 +37,9 @@ async function chatWrite(text, kind, origin, path) {
   const shown=e=>{const r=e.getBoundingClientRect();return r.width>120&&r.height>8&&getComputedStyle(e).visibility!=='hidden'}
   const usable=e=>shown(e)&&!e.readOnly&&!e.disabled&&(e.matches('textarea')||e.isContentEditable)
   // 0.2.4: a caixa que o Gustavo apontou com um clique nesta página (chatAim) vale mais que a escolha automática.
-  const pointed=[...document.querySelectorAll('[data-ponte-caixa]')].filter(usable)
+  // 0.2.5: a marca guarda a conversa em que o clique aconteceu. Em outra conversa ela não vale.
+  const here=location.origin+location.pathname
+  const pointed=[...document.querySelectorAll('[data-ponte-caixa]')].filter(e=>usable(e)&&e.getAttribute('data-ponte-caixa')===here)
   const chosen=pointed.length===1
   let box=chosen?pointed[0]:null
   if(!box){
@@ -53,6 +55,11 @@ async function chatWrite(text, kind, origin, path) {
     const region=box.closest('[aria-label],[data-testid],aside,dialog,[role="dialog"]')
     const description=[box.getAttribute('aria-label'),box.getAttribute('data-testid'),region?.getAttribute('aria-label'),region?.getAttribute('data-testid')].join(' ')
     if(/\b(notes?|notas?|bloco|search|busca|documento|document|artifact|artefato)\b/i.test(description)||box.closest('aside,dialog,[role="dialog"]'))return {ok:false,changed:false,how:'sem caixa'}
+    // 0.2.5: no Claude, a escolha automática só vale se a própria caixa disser que é a caixa de mensagem
+    // (rótulo, identificador de teste ou texto de fundo dela mesma). Sem isso, a Ponte devolve "sem caixa" e pede o clique do Gustavo.
+    const named=[box.getAttribute('aria-label'),box.getAttribute('data-testid'),box.getAttribute('placeholder'),box.getAttribute('data-placeholder'),
+      box.getAttribute('aria-placeholder'),box.querySelector?.('[data-placeholder]')?.getAttribute('data-placeholder')].join(' ')
+    if(!/\b(prompt|messages?|mensage(?:m|ns)|reply|respo(?:nd\w*|sta))\b/i.test(named)) return {ok:false,changed:false,how:'sem caixa'}
   }
   const plain=box.matches('textarea')
   const raw=()=>(plain?box.value:box.innerText)||''
@@ -109,32 +116,60 @@ async function chatWrite(text, kind, origin, path) {
   return {ok,changed,how}
 }
 
-// 0.2.4. Executada na aba de chat quando a escolha automática da caixa não deu certo. Não escreve nada.
-// Espera o próximo clique de verdade do Gustavo dentro de uma caixa de texto e marca essa caixa como a caixa de mensagem desta página.
-// Clique gerado por script não conta. A marca vale até a página recarregar, a caixa sumir ou a conversa ser vinculada de novo.
-function chatAim(origin, path) {
-  if(location.origin!==origin || location.pathname!==path) return 'perdida'
+// Executada na aba de chat quando a escolha automática da caixa não deu certo. Não escreve nada.
+// Espera um clique de verdade do Gustavo dentro de uma caixa de texto e marca essa caixa como a caixa de mensagem desta conversa.
+// 0.2.5, depois da revisão da 0.2.4. O pedido:
+// - vale para um clique só e para esta conversa;
+// - acaba sozinho depois de 1 minuto (limit), se a conversa mudar, se chegar um pedido novo ou se o painel mandar (chatDisarm);
+// - só marca a caixa se o painel da Ponte responder que este pedido (token) ainda está esperando.
+// Painel fechado, pedido encerrado ou de outra pendência: o clique é ignorado.
+function chatAim(origin, path, token, limit=60000) {
+  const same=()=>location.origin===origin&&location.pathname===path
+  if(!same()) return 'perdida'
   const TAG='data-ponte-caixa',EDIT='[contenteditable="true"],[contenteditable="plaintext-only"],textarea'
+  globalThis.__ponteMira?.stop()
   for(const stale of document.querySelectorAll('['+TAG+']')) stale.removeAttribute(TAG)
-  if(globalThis.__ponteMira) return 'armada'
-  globalThis.__ponteMira=true
-  const aim=event=>{
+  const say=async message=>{try{return await chrome.runtime.sendMessage({...message,pedido:token})}catch{}}
+  const other=event=>{try{return new URL(event.destination.url).pathname!==path}catch{return true}}
+  const stop=()=>{
+    document.removeEventListener('pointerdown',aim,true)
+    clearTimeout(timer)
+    try{navigation.removeEventListener('navigate',away)}catch{}
+    if(globalThis.__ponteMira?.stop===stop) globalThis.__ponteMira=null
+  }
+  // O pedido acabou sem clique. O aviso ao painel só serve para ele trocar o recado na tela.
+  const end=why=>{stop();say({ponte:'fim',motivo:why})}
+  const away=event=>{if(other(event)) end('conversa')}
+  const aim=async event=>{
     const spot=event.composedPath?.()[0]||event.target
     const hit=event.isTrusted&&spot instanceof Element?spot.closest(EDIT):null
     if(!hit||hit.readOnly||hit.disabled) return
-    document.removeEventListener('pointerdown',aim,true)
-    globalThis.__ponteMira=false
+    stop()
+    // Só chega aqui fora da conversa se o navegador não avisou da troca: o pedido acaba do mesmo jeito.
+    if(!same()) return void say({ponte:'fim',motivo:'conversa'})
+    const live=(await say({ponte:'clique'}))?.ok===true
+    if(!live||!hit.isConnected||!same()) return
     for(const stale of document.querySelectorAll('['+TAG+']')) stale.removeAttribute(TAG)
-    hit.setAttribute(TAG,'1')
-    const r=hit.getBoundingClientRect(),line=document.createElement('div')
-    document.getElementById('ponte-moldura')?.remove()
-    line.id='ponte-moldura'
-    line.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;border-radius:12px;border:5px solid #7ff0c0;left:'+
-      (r.left-6)+'px;top:'+(r.top-6)+'px;width:'+(r.width+12)+'px;height:'+(r.height+12)+'px'
-    document.body.append(line)
-    setTimeout(()=>line.remove(),5000)
-    try{chrome.runtime.sendMessage({ponte:'caixa'}).catch(()=>{})}catch{}
+    hit.setAttribute(TAG,origin+path)
+    // Sair desta conversa apaga a marca. Na volta, a Ponte pede o clique de novo.
+    try{navigation.addEventListener('navigate',function leave(event){
+      if(!other(event)) return
+      hit.removeAttribute(TAG)
+      navigation.removeEventListener('navigate',leave)
+    })}catch{}
+    say({ponte:'caixa'})
   }
+  const timer=setTimeout(()=>end('tempo'),limit)
   document.addEventListener('pointerdown',aim,true)
+  try{navigation.addEventListener('navigate',away)}catch{}
+  globalThis.__ponteMira={stop}
   return 'armada'
+}
+
+// 0.2.5. Cancela nesta página um pedido de clique que ainda estivesse esperando.
+// Com clear, apaga também a caixa que já estava apontada (usado ao vincular a conversa de novo).
+function chatDisarm(clear) {
+  globalThis.__ponteMira?.stop()
+  if(clear) for(const stale of document.querySelectorAll('[data-ponte-caixa]')) stale.removeAttribute('data-ponte-caixa')
+  return true
 }

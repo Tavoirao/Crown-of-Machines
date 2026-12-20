@@ -31,7 +31,8 @@ async function main(){
       import {EditorState} from '@tiptap/pm/state'
       import {EditorView} from '@tiptap/pm/view'
       import {schema} from 'prosemirror-schema-basic'
-      window.tiptap=el=>{const e=new Editor({element:el,extensions:[StarterKit]});return ()=>e.getText({blockSeparator:'\\n'})}
+      // Com label, o próprio editor se identifica (aria-label), como uma caixa de mensagem de verdade faria.
+      window.tiptap=(el,label)=>{const e=new Editor({element:el,extensions:[StarterKit],editorProps:label?{attributes:{'aria-label':label}}:{}});return ()=>e.getText({blockSeparator:'\\n'})}
       window.pm=el=>{const v=new EditorView({mount:el},{state:EditorState.create({schema})});return ()=>v.state.doc.textBetween(0,v.state.doc.content.size,'\\n')}`)
     need('esbuild').buildSync({entryPoints:[path.join(work,'entrada.js')],bundle:true,outfile:path.join(work,'pacote.js'),logLevel:'error'})
     // A página monta a caixa pedida no endereço (#tipo) e sempre traz caixas de notas à vista, depois da caixa de mensagem.
@@ -48,42 +49,57 @@ async function main(){
       const add=(where,tag,css)=>{const e=document.createElement(tag);e.style.cssText=css;where.append(e);return e}
       window.inside=()=>''
       window.notes=()=>document.getElementById('notas').value+document.getElementById('bloco').innerText.trim()
-      if(kind==='claude') window.inside=window.tiptap(host)
+      if(kind==='claude') window.inside=window.tiptap(host,'Write your prompt to Claude')
+      if(kind==='claude-sem-nome'||kind==='claude-regiao') window.inside=window.tiptap(host)
+      // Rótulo só na região em volta, não na caixa: não basta para a escolha automática.
+      if(kind==='claude-regiao') host.setAttribute('aria-label','Write your prompt to Claude')
       if(kind==='gpt'){const box=add(host,'div','min-height:40px');box.id='prompt-textarea';window.inside=window.pm(box)}
       if(kind==='gpt-antigo'){const box=add(host,'textarea','width:600px;height:60px');box.id='prompt-textarea';window.inputs=0;box.addEventListener('input',()=>window.inputs++);window.inside=()=>box.value}
       if(kind==='duas'){const a=window.tiptap(host),b=window.tiptap(host2);window.inside=()=>a()+b();window.one=a;window.two=b}
       if(kind.startsWith('defeito')){
         // Editor de mentira que aceita a colagem mas troca um pedaço do texto.
         const [from,to]=JSON.parse(decodeURIComponent(kind.slice(8)))
-        const box=add(host,'div','min-height:40px');box.className='ProseMirror';box.contentEditable='true'
+        const box=add(host,'div','min-height:40px');box.className='ProseMirror';box.contentEditable='true';box.setAttribute('aria-label','Mensagem para o Claude')
         box.addEventListener('paste',event=>{event.preventDefault();box.innerText=event.clipboardData.getData('text/plain').replace(from,to)})
         window.inside=()=>box.innerText
       }
       </script>`)
     const {chromium}=need('playwright')
     const browser=await chromium.launch({...(process.env.CHROME?{executablePath:process.env.CHROME}:{channel:'chrome'}),args:['--no-sandbox']})
-    const open=async(hash,world)=>{
+    // Com "base", a mesma página é servida num endereço https de mentira, para o teste poder trocar de conversa com pushState.
+    const open=async(hash,world,base)=>{
       const page=await browser.newPage()
-      await page.goto('file://'+path.join(work,'pagina.html')+'#'+hash)
+      if(base) await page.route('https://ponte.test/**',route=>route.fulfill(route.request().url().endsWith('pacote.js')
+        ?{contentType:'text/javascript',body:fs.readFileSync(path.join(work,'pacote.js'),'utf8')}
+        :{contentType:'text/html; charset=utf-8',body:fs.readFileSync(path.join(work,'pagina.html'),'utf8')}))
+      await page.goto((base||'file://'+path.join(work,'pagina.html'))+'#'+hash)
       const cdp=await page.context().newCDPSession(page)
       let contextId
       if(world==='ISOLATED'){
         const {frameTree}=await cdp.send('Page.getFrameTree')
         contextId=(await cdp.send('Page.createIsolatedWorld',{frameId:frameTree.frame.id,worldName:'ponte'})).executionContextId
       }
-      const write=async(text,kind)=>{
-        const expression='('+source+')('+JSON.stringify(text)+','+JSON.stringify(kind)+')'
+      const write=async(text,kind,origin,where)=>{
+        const expression='('+source+')('+JSON.stringify(text)+','+JSON.stringify(kind)+(origin?','+JSON.stringify(origin)+','+JSON.stringify(where):'')+')'
         if(world==='MAIN') return page.evaluate(expression)
         const reply=await cdp.send('Runtime.evaluate',{contextId,expression,awaitPromise:true,returnByValue:true})
         assert.equal(reply.exceptionDetails,undefined,JSON.stringify(reply.exceptionDetails))
         return reply.result.value
       }
-      const aim=async()=>{
-        const expression='('+ctx.chatAim.toString()+')(location.origin,location.pathname)'
-        if(world==='MAIN') return page.evaluate(expression)
-        return (await cdp.send('Runtime.evaluate',{contextId,expression,returnByValue:true})).result.value
-      }
-      return {page,write,aim}
+      // Roda uma expressão no mesmo mundo em que a extensão rodaria.
+      const run=async expression=>world==='MAIN'?page.evaluate(expression)
+        :(await cdp.send('Runtime.evaluate',{contextId,expression,awaitPromise:true,returnByValue:true})).result.value
+      // Faz as vezes do painel da Ponte: guarda os avisos da página e responde ao clique dizendo se o pedido ainda está esperando (ack).
+      // limit encurta o prazo do pedido. where arma o pedido para outra conversa que não a da página.
+      // blind esconde do script o aviso de troca de conversa do navegador, para testar a conferência feita na hora do clique.
+      const aim=({ack=true,limit,where,blind}={})=>run('globalThis.chrome=globalThis.chrome||{};globalThis.__avisos=[];'+(blind?'globalThis.navigation=undefined;':'')+
+        'chrome.runtime={sendMessage:async m=>{globalThis.__avisos.push(m.ponte+(m.motivo?":"+m.motivo:"")+"@"+m.pedido);return {ok:'+ack+'}}};'+
+        '('+ctx.chatAim.toString()+')(location.origin,'+(where?JSON.stringify(where):'location.pathname')+',"p1"'+(limit?','+limit:'')+')')
+      const sent=()=>run('JSON.stringify(globalThis.__avisos||[])').then(JSON.parse)
+      const disarm=clear=>run('('+ctx.chatDisarm.toString()+')('+!!clear+')')
+      // A marca é posta depois da resposta do painel, então a contagem espera um instante.
+      const marks=async()=>{await page.waitForTimeout(120);return page.evaluate('document.querySelectorAll("[data-ponte-caixa]").length')}
+      return {page,write,aim,disarm,marks,sent,run}
     }
     try{
       for(const world of ['ISOLATED','MAIN']){
@@ -108,7 +124,7 @@ async function main(){
         }
         // 3. Página sem a caixa de mensagem daquele site, só com notas, ou tipo desconhecido: não escreve.
         // (A caixa do ChatGPT também é um ProseMirror; quem separa os dois sites é o endereço da aba, em identify.)
-        for(const [hash,kind] of [['claude','gpt'],['gpt','outro'],['so-notas','gpt'],['so-notas','claude']]){
+        for(const [hash,kind] of [['claude','gpt'],['gpt','outro'],['so-notas','gpt'],['so-notas','claude'],['claude-regiao','claude']]){
           const {page,write}=await open(hash,world)
           assert.deepEqual(await write(first,kind),{ok:false,changed:false,how:'sem caixa'},hash+' como '+kind+' '+world)
           assert.equal(await page.evaluate('window.inside()+window.notes()'),'',hash+' como '+kind+' '+world+': escreveu onde não devia')
@@ -131,30 +147,141 @@ async function main(){
           await page.close()
         }
         console.log('ok texto alterado      ',world.padEnd(9),damage.map(pair=>pair.join('→')).join('  '))
-        // 6. 0.2.4: quando a escolha automática recusa, o Gustavo aponta a caixa com um clique e só ela recebe o texto.
+        // 6. Quando a escolha automática recusa, o Gustavo aponta a caixa com um clique e só ela recebe o texto.
         {
-          const {page,write,aim}=await open('duas',world)
+          const {page,write,aim,marks,sent}=await open('duas',world)
           assert.deepEqual(await write(first,'claude'),{ok:false,changed:false,how:'mais de uma caixa'})
           assert.equal(await aim(),'armada')
           // Clique fabricado por script não marca a caixa. Clique de verdade fora de caixa de texto também não.
           await page.evaluate(()=>document.querySelector('#host .ProseMirror').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,composed:true})))
           await page.click('#historico')
-          assert.equal(await page.evaluate('document.querySelectorAll("[data-ponte-caixa]").length'),0)
+          assert.equal(await marks(),0)
+          assert.deepEqual(await sent(),[])
           await page.click('#host .ProseMirror')
+          assert.equal(await marks(),1)
           assert.equal(await page.evaluate('document.querySelector("#host .ProseMirror").hasAttribute("data-ponte-caixa")'),true)
-          assert.equal(await page.evaluate('!!document.getElementById("ponte-moldura")'),true)
+          // A página perguntou ao painel antes de marcar e avisou depois. Tudo com o código do pedido.
+          assert.deepEqual(await sent(),['clique@p1','caixa@p1'])
+          // A moldura só aparece depois de o texto ser conferido, não no clique.
+          assert.equal(await page.evaluate('!!document.getElementById("ponte-moldura")'),false)
           const reply=await write(first,'claude')
           assert.equal(reply.ok,true,'caixa apontada '+world+': '+JSON.stringify(reply))
+          assert.equal(await page.evaluate('!!document.getElementById("ponte-moldura")'),true)
           const got=await page.evaluate('window.one()')
           assert.ok(exact(got)===exact(first)||soft(got)===soft(first),'caixa apontada '+world+': o texto não bate')
           assert.equal(await page.evaluate('window.two()+window.notes()'),'','caixa apontada '+world+': escreveu fora da caixa clicada')
+          // Um pedido vale para um clique só: depois dele, clicar nas notas não muda a caixa apontada.
+          await page.click('#host2 .ProseMirror')
+          assert.equal(await marks(),1)
+          assert.equal(await page.evaluate('document.querySelector("#host2 .ProseMirror").hasAttribute("data-ponte-caixa")'),false)
           // Duas marcas na página, por qualquer motivo: a marca deixa de valer e a escolha automática volta a recusar.
-          await page.evaluate(()=>document.querySelector('#host2 .ProseMirror').setAttribute('data-ponte-caixa','1'))
+          await page.evaluate(()=>document.querySelector('#host2 .ProseMirror').setAttribute('data-ponte-caixa',location.origin+location.pathname))
           assert.deepEqual(await write(second,'claude'),{ok:false,changed:false,how:'mais de uma caixa'})
           assert.equal(await page.evaluate('window.two()+window.notes()'),'')
           await page.close()
         }
         console.log('ok caixa apontada      ',world.padEnd(9),'só a caixa clicada recebe o texto')
+        // 7. No Claude, um editor único sem identificação de caixa de mensagem não é aceito sozinho. Só depois do clique.
+        {
+          const {page,write,aim,marks}=await open('claude-sem-nome',world)
+          assert.deepEqual(await write(first,'claude'),{ok:false,changed:false,how:'sem caixa'})
+          assert.equal(await page.evaluate('window.inside()+window.notes()'),'')
+          assert.equal(await aim(),'armada')
+          await page.click('#host .ProseMirror')
+          assert.equal(await marks(),1)
+          const reply=await write(first,'claude')
+          assert.equal(reply.ok,true,'editor sem nome '+world+': '+JSON.stringify(reply))
+          assert.equal(await page.evaluate('window.notes()'),'')
+          await page.close()
+        }
+        console.log('ok editor sem nome     ',world.padEnd(9),'só recebe texto depois do clique')
+        // 8. Casos da revisão da 0.2.4: pedido cancelado, painel sem pedido esperando e vínculo refeito. Clique atrasado nas notas não marca nada.
+        {
+          const {page,write,aim,disarm,marks,sent}=await open('duas',world)
+          assert.equal(await aim(),'armada')
+          await disarm(false)
+          await page.click('#host2 .ProseMirror')
+          assert.equal(await marks(),0,'pedido cancelado '+world)
+          assert.deepEqual(await sent(),[],'pedido cancelado '+world+': a página ainda falou com o painel')
+          // O painel responde que não há pedido esperando: o clique não marca nada, e o pedido não vale para um segundo clique.
+          assert.equal(await aim({ack:false}),'armada')
+          await page.click('#host2 .ProseMirror')
+          assert.equal(await marks(),0,'painel sem pedido '+world)
+          await page.click('#host .ProseMirror')
+          assert.deepEqual(await sent(),['clique@p1'])
+          assert.deepEqual(await write(first,'claude'),{ok:false,changed:false,how:'mais de uma caixa'})
+          assert.equal(await page.evaluate('window.inside()+window.notes()'),'')
+          // Um pedido novo substitui o antigo: um clique gera uma pergunta só.
+          assert.equal(await aim(),'armada')
+          assert.equal(await aim(),'armada')
+          await page.click('#host .ProseMirror')
+          assert.equal(await marks(),1)
+          assert.deepEqual(await sent(),['clique@p1','caixa@p1'])
+          // Vincular de novo apaga também a caixa que já estava apontada.
+          await disarm(true)
+          assert.equal(await marks(),0)
+          await page.close()
+        }
+        console.log('ok pedido cancelado    ',world.padEnd(9),'clique atrasado nas notas não marca nada')
+        // 9. A conversa muda depois do pedido de clique. O pedido acaba na saída, e sair da conversa apaga a marca.
+        {
+          const site='https://ponte.test'
+          const {page,write,aim,marks,sent}=await open('duas',world,site+'/chat/a')
+          const go=to=>page.evaluate(to=>history.pushState({},'',to),to)
+          // Sai e volta sem clicar. Na volta, o clique nas notas não marca nada.
+          assert.equal(await aim(),'armada')
+          await go('/chat/b');await go('/chat/a')
+          await page.click('#host2 .ProseMirror')
+          assert.equal(await marks(),0,'troca '+world+': o pedido antigo continuou valendo depois de ir e voltar')
+          assert.deepEqual(await sent(),['fim:conversa@p1'])
+          // Mudar só o que vem depois de ? ou # não é trocar de conversa.
+          assert.equal(await aim(),'armada')
+          await go('/chat/a?x=1#y')
+          assert.deepEqual(await sent(),[])
+          // Sai e clica na outra conversa: nada é marcado, e a entrega para a conversa antiga é recusada.
+          await go('/chat/b')
+          await page.click('#host .ProseMirror')
+          assert.equal(await marks(),0,'troca '+world+': marcou a caixa depois de a conversa mudar')
+          assert.deepEqual(await write(first,'claude',site,'/chat/a'),{ok:false,changed:false,how:'perdida'})
+          assert.equal(await aim({where:'/chat/a'}),'perdida')
+          assert.equal(await page.evaluate('window.inside()+window.notes()'),'')
+          // Com um pedido novo na conversa certa, o clique vale.
+          await go('/chat/a')
+          assert.equal(await aim(),'armada')
+          await page.click('#host .ProseMirror')
+          assert.equal(await marks(),1)
+          assert.equal((await write(first,'claude',site,'/chat/a')).ok,true)
+          // Sair da conversa apaga a marca.
+          await go('/chat/b')
+          assert.equal(await marks(),0)
+          assert.deepEqual(await write(second,'claude',site,'/chat/b'),{ok:false,changed:false,how:'mais de uma caixa'})
+          assert.equal(await page.evaluate('window.two()+window.notes()'),'')
+          await page.close()
+        }
+        // Numa página à parte, sem o aviso de troca de conversa do navegador: quem segura é a conferência do endereço na hora do clique.
+        {
+          const {page,aim,marks,sent,run}=await open('duas',world,'https://ponte.test/chat/a')
+          assert.equal(await aim({blind:true}),'armada')
+          assert.equal(await run('typeof navigation'),'undefined')
+          await page.evaluate(()=>history.pushState({},'','/chat/b'))
+          assert.deepEqual(await sent(),[])
+          await page.click('#host .ProseMirror')
+          assert.equal(await marks(),0,'troca '+world+': sem o aviso do navegador, marcou a caixa em outra conversa')
+          assert.deepEqual(await sent(),['fim:conversa@p1'])
+          await page.close()
+        }
+        console.log('ok troca de conversa   ',world.padEnd(9),'pedido antigo não marca nada, nem depois de ir e voltar')
+        // 10. O prazo do pedido passa (aqui encurtado). A página avisa o painel, e um clique atrasado não marca nada.
+        {
+          const {page,aim,marks,sent}=await open('duas',world)
+          assert.equal(await aim({limit:250}),'armada')
+          await page.waitForTimeout(500)
+          await page.click('#host2 .ProseMirror')
+          assert.equal(await marks(),0,'prazo '+world)
+          assert.deepEqual(await sent(),['fim:tempo@p1'])
+          await page.close()
+        }
+        console.log('ok prazo do pedido     ',world.padEnd(9),'clique depois do prazo não marca nada')
       }
     }finally{await browser.close()}
   }finally{fs.rmSync(work,{recursive:true,force:true})}

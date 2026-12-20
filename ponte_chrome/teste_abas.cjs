@@ -1,6 +1,7 @@
-// Simula a interface da Ponte 0.2.4. Não abre o Chrome nem os chats.
+// Simula a interface da Ponte 0.2.5. Não abre o Chrome nem os chats.
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict')
-const session={},local={},tabs={},events={addListener(){}}
+const session={},local={},tabs={}
+let updated=()=>{},removed=()=>{}
 let changed=()=>{},blocked=false,heard=async()=>{}
 function bind(key,href,doc='doc'){
   const u=new URL(href)
@@ -9,17 +10,19 @@ function bind(key,href,doc='doc'){
 }
 bind('gpt','https://chatgpt.com/c/1');bind('claude','https://claude.ai/chat/2')
 let clip='',room=true,fits=()=>({ok:true,changed:true,how:'colar'})
-const posts=[],writes=[],opened=[],aims=[]
+const posts=[],writes=[],opened=[],aims=[],disarms=[]
+let armed='armada'
 const chrome={
   runtime:{onMessage:{addListener(listener){heard=listener}}},
   storage:{onChanged:{addListener(listener){changed=listener}},
     session:{get:async()=>session,clear:async()=>{for(const key in session) delete session[key]}},
     local:{get:async()=>structuredClone(local),set:async value=>{Object.assign(local,structuredClone(value))},remove:async key=>{delete local[key]}}},
   windows:{getCurrent:async()=>({id:1})},
-  tabs:{onRemoved:events,onUpdated:events,get:async id=>tabs[id],update:async id=>{opened.push(id);return {active:true}}},
+  tabs:{onRemoved:{addListener(listener){removed=listener}},onUpdated:{addListener(listener){updated=listener}},get:async id=>tabs[id],update:async id=>{opened.push(id);return {active:true}}},
   scripting:{executeScript:async({target,func,args,world})=>{
     if(func.name==='localRoom'){posts.push(args[2]);return [{result:room?args[1]:null}]}
-    if(func.name==='chatAim'){aims.push(target.tabId);return [{result:'armada'}]}
+    if(func.name==='chatAim'){aims.push({tab:target.tabId,token:args[2]});return [{result:armed}]}
+    if(func.name==='chatDisarm'){disarms.push(target.tabId);return [{result:true}]}
     assert.equal(func.name,'chatWrite')
     assert.equal(args[1],target.tabId)
     writes.push({tab:target.tabId,world,text:args[0]})
@@ -222,40 +225,142 @@ async function test(){
   clip='Mensagem entregue e confirmada com as mesmas salas.'
   await el('g2r').onclick();await el('yes').onclick()
   assert.equal(posts.length,seen+1);assert.equal(log().at(-1).painel,true)
-  // 21. A escolha automática não achou uma caixa única: a Ponte não escreve, pede o clique na caixa e entrega sozinha depois dele.
-  fits=()=>({ok:false,changed:false,how:'mais de uma caixa'})
+  // 21. A escolha automática não achou uma caixa única: a Ponte não escreve e pede o clique.
+  // O clique só vale para o pedido que está esperando, daquela aba e daquela pendência.
+  const tell=async(what,tab,token,why)=>{let answer;await heard({ponte:what,pedido:token,motivo:why},{tab:{id:tab}},value=>{answer=value});return answer?.ok===true}
+  const none={ok:false,changed:false,how:'mais de uma caixa'},fine={ok:true,changed:true,how:'colar'}
+  fits=()=>none
   clip='Resposta que só entra depois de o Gustavo mostrar a caixa.'
   seen=writes.length;aims.length=0
   await el('g2r').onclick()
-  assert.equal(writes.length,seen+1);assert.deepEqual(aims,['claude'])
-  assert.match(status(),/clique uma vez dentro da caixa de mensagem do Ronan/);assert.doesNotMatch(status(),/Depois de enviar/)
-  fits=()=>({ok:true,changed:true,how:'colar'})
-  await heard({ponte:'caixa'},{tab:{id:'gpt'}})
-  assert.equal(writes.length,seen+1)
-  await heard({ponte:'caixa'},{tab:{id:'claude'}})
+  assert.equal(writes.length,seen+1);assert.deepEqual(aims.map(a=>a.tab),['claude'])
+  assert.match(status(),/clique uma vez dentro da caixa de mensagem do Ronan, em até 1 minuto.*Repetir a entrega/);assert.doesNotMatch(status(),/Depois de enviar/)
+  assert.ok(shown('again'))
+  let token=aims[0].token
+  assert.equal(await tell('clique','gpt',token),false)
+  assert.equal(await tell('clique','claude','outro-pedido'),false)
+  assert.equal(await tell('clique','claude',token),true)
+  fits=()=>fine
+  await tell('caixa','claude',token)
   assert.equal(writes.length,seen+2);assert.match(status(),/caixa do Ronan.*ENVIEI/);assert.ok(!shown('again'))
+  assert.equal(await tell('clique','claude',token),false)
   await el('yes').onclick()
-  // 22. Para os dois, com a caixa de um chat ainda por apontar: o outro recebe na hora, e o que faltou entra depois do clique.
+  // 22. Casos da revisão da 0.2.4: depois de NÃO ENVIEI o pedido de clique é cancelado na página, e um clique atrasado não vale.
+  fits=()=>none
+  clip='Resposta que o Gustavo vai descartar antes de mostrar a caixa.'
+  aims.length=0;disarms.length=0
+  await el('g2r').onclick()
+  token=aims[0].token
+  await el('no').onclick()
+  assert.deepEqual(disarms,['claude'])
+  assert.equal(await tell('clique','claude',token),false)
+  seen=writes.length
+  await tell('caixa','claude',token)
+  assert.equal(writes.length,seen)
+  // ENVIEI também encerra o pedido que estava esperando.
+  clip='Resposta que o Gustavo colou à mão e confirmou sem mostrar a caixa.'
+  aims.length=0;disarms.length=0
+  await el('g2r').onclick()
+  token=aims[0].token
+  await el('yes').onclick()
+  assert.deepEqual(disarms,['claude']);assert.equal(await tell('clique','claude',token),false)
+  // Desvincular também cancela o pedido que estava esperando.
+  clip='Outra resposta, com o pedido de clique ainda esperando ao desvincular.'
+  aims.length=0;disarms.length=0
+  await el('g2r').onclick()
+  token=aims[0].token
+  await el('reset').onclick()
+  assert.deepEqual(disarms,['claude']);assert.equal(await tell('clique','claude',token),false)
+  await el('no').onclick()
+  bind('gpt','https://chatgpt.com/c/9');bind('claude','https://claude.ai/chat/9')
+  bind('guilherme','http://localhost:8765/#sala/'+'x'.repeat(27),'doc4');bind('ronan','http://localhost:8765/#sala/'+'y'.repeat(27),'doc5')
+  await ctx.check()
+  // 23. O pedido acaba sem clique. A página avisa, a Ponte troca o recado, e um clique atrasado não vale.
+  clip='Resposta com o pedido de clique que venceu pelo tempo.'
+  aims.length=0
+  await el('g2r').onclick()
+  token=aims[0].token
+  await tell('fim','claude','outro-pedido','tempo')
+  assert.match(status(),/clique uma vez dentro da caixa/)
+  await tell('fim','claude',token,'tempo')
+  assert.match(status(),/O tempo do clique passou. Clique em “Repetir a entrega ao Ronan”/);assert.ok(shown('again'))
+  assert.equal(await tell('clique','claude',token),false)
+  // Repetir a entrega faz um pedido novo, com outro código.
+  aims.length=0
+  await el('again').onclick()
+  assert.equal(aims.length,1);assert.notEqual(aims[0].token,token)
+  token=aims[0].token
+  await tell('fim','claude',token,'conversa')
+  assert.match(status(),/A aba do Ronan mudou ou fechou/)
+  assert.equal(await tell('clique','claude',token),false)
+  // Se a página não armar o pedido (a conversa já mudou), a Ponte não fica esperando clique nenhum.
+  armed='perdida';aims.length=0
+  await el('again').onclick()
+  assert.match(status(),/A aba do Ronan mudou ou fechou/)
+  assert.equal(await tell('clique','claude',aims[0].token),false)
+  armed='armada'
+  // A página que esperava o clique carrega de novo, ou a aba fecha: o pedido acaba e a Ponte troca o recado.
+  aims.length=0
+  await el('again').onclick()
+  token=aims[0].token
+  updated('gpt',{status:'loading'})
+  assert.match(status(),/clique uma vez dentro da caixa/)
+  updated('claude',{status:'loading'})
+  await tick()
+  assert.match(status(),/A página do Ronan carregou de novo. Clique em “Repetir a entrega ao Ronan”/)
+  assert.equal(await tell('clique','claude',token),false)
+  aims.length=0
+  await el('again').onclick()
+  token=aims[0].token
+  removed('claude')
+  await tick()
+  assert.match(status(),/A aba do Ronan mudou ou fechou/)
+  assert.equal(await tell('clique','claude',token),false)
+  await el('no').onclick()
+  // 24. Para os dois, com a caixa do Ronan ainda por apontar. O Guilherme recebe na hora.
+  // A aba do Ronan não fica na frente, então o pedido de clique dela é cancelado e só recomeça em "Ir para o chat do Ronan".
   el('mine').value='Mensagem para os dois, com um chat ainda sem caixa apontada.'
-  fits=(world,tab)=>tab==='claude'?{ok:false,changed:false,how:'sem caixa'}:{ok:true,changed:true,how:'colar'}
-  seen=writes.length;aims.length=0
+  fits=(world,tab)=>tab==='claude'?{ok:false,changed:false,how:'sem caixa'}:fine
+  seen=writes.length;aims.length=0;disarms.length=0
   await el('both').onclick()
-  assert.deepEqual(writes.slice(seen).map(w=>w.tab),['claude','gpt']);assert.deepEqual(aims,['claude'])
-  assert.match(status(),/Ronan: clique uma vez dentro da caixa de mensagem dele/)
-  fits=()=>({ok:true,changed:true,how:'colar'})
-  await heard({ponte:'caixa'},{tab:{id:'claude'}})
-  assert.deepEqual(writes.slice(seen).map(w=>w.tab),['claude','gpt','claude']);assert.match(status(),/Agora o texto está na caixa do Ronan/)
+  assert.deepEqual(writes.slice(seen).map(w=>w.tab),['claude','gpt']);assert.deepEqual(aims.map(a=>a.tab),['claude']);assert.deepEqual(disarms,['claude'])
+  assert.match(status(),/Guilherme: já está na caixa.*Ronan: eu peço para você mostrar a caixa quando chegar lá.*Ir para o chat do Ronan/)
+  assert.equal(await tell('clique','claude',aims[0].token),false)
+  aims.length=0
+  await el('other').onclick()
+  assert.equal(opened.at(-1),'claude');assert.deepEqual(aims.map(a=>a.tab),['claude']);assert.ok(!shown('other'))
+  assert.match(status(),/clique uma vez dentro da caixa de mensagem do Ronan, em até 1 minuto.*ENVIEI NOS DOIS/);assert.doesNotMatch(status(),/Repetir a entrega/)
+  fits=()=>fine
+  token=aims[0].token
+  assert.equal(await tell('clique','claude',token),true)
+  await tell('caixa','claude',token)
+  assert.deepEqual(writes.slice(seen).map(w=>w.tab),['claude','gpt','claude','claude']);assert.match(status(),/Agora o texto está na caixa do Ronan/)
   await el('yes').onclick()
   assert.equal(log().at(-1).de,'gustavo')
-  // 23. A conversa baixada traz hora, autor e destino de cada mensagem.
+  // 25. Para os dois, com a caixa do Guilherme por apontar: a aba dele fica na frente, então o pedido vale na hora.
+  // Se o tempo passar, o texto aparece na caixa de baixo para copiar e colar à mão.
+  const twice='Segunda mensagem para os dois, agora com a caixa do Guilherme por apontar.'
+  el('mine').value=twice
+  fits=(world,tab)=>tab==='gpt'?{ok:false,changed:false,how:'sem caixa'}:fine
+  aims.length=0;disarms.length=0
+  await el('both').onclick()
+  assert.deepEqual(aims.map(a=>a.tab),['gpt']);assert.deepEqual(disarms,[])
+  assert.match(status(),/Guilherme: clique uma vez dentro da caixa de mensagem dele, em até 1 minuto.*Ronan: já está na caixa/)
+  token=aims[0].token
+  el('manual').value='';el('manual').style.display='none'
+  await tell('fim','gpt',token,'tempo')
+  assert.match(status(),/O tempo do clique passou. Copie o texto de baixo.*Guilherme.*ENVIEI NOS DOIS/);assert.ok(shown('manual'));assert.ok(el('manual').value.endsWith(twice))
+  assert.equal(await tell('clique','gpt',token),false)
+  await el('yes').onclick()
+  // 26. A conversa baixada traz hora, autor e destino de cada mensagem.
   const text=ctx.transcript(log())
   assert.match(text,/GUILHERME \(ChatGPT\) → RONAN \(Claude\)/);assert.match(text,/GUSTAVO → OS DOIS/);assert.match(text,/também no diário do painel/)
-  // 24. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
+  // 27. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
   tabs.claude.url='https://claude.ai/chat/3'
   seen=writes.length
   clip='Sétima resposta, que não deve sair porque a aba mudou.'
   await el('g2r').onclick()
   assert.equal(writes.length,seen);assert.match(status(),/Falta vincular/);assert.ok(!shown('yes'))
-  console.log('OK: 24 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
+  console.log('OK: 27 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})
