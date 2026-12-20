@@ -1,5 +1,9 @@
 # Revisões da Ponte para Chrome
 
+## [Ponte 0.2.8 · Revisão independente](0.2.8.md)
+
+Passaram os oito [casos de foco e escrita](testes/0.2.7/teste-foco.cjs), os demais testes de regressão e a integração. Em quatro [simulações de mudança tardia](testes/0.2.8/teste-atraso.cjs), “Pronto” ficou desatualizado. O novo [teste de aviso](testes/0.2.8/teste-aviso.cjs) muda o campo depois de o painel indicar sucesso. A 0.2.8 ainda mantém o aviso antigo nos oito cenários. Esta é a referência para a próxima revisão.
+
 ## [Ponte 0.2.7 · Revisão independente](0.2.7.md)
 
 A correção da caixa copiada passou nas seis verificações. Também passaram os 13 testes adaptados, os 29 cenários do projeto e os sete casos de cancelamento e mudança de conversa. No [teste de foco e preenchimento](testes/0.2.7/teste-foco.cjs), a recusa de colagem funcionou nos dois destinos simulados. A restauração de rascunho e a substituição da caixa durante a escrita ainda causam perda de texto ou indicação incorreta de sucesso. Passaram 2 de 8 verificações novas.
