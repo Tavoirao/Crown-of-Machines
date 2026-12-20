@@ -1,5 +1,19 @@
 # Revisões da Ponte para Chrome
 
+## Comportamento aprovado para a próxima revisão
+
+O primeiro preenchimento em cada conversa exige um clique na caixa correta, mesmo se houver um único editor visível. A Ponte pode reutilizar essa escolha para os próximos repasses no mesmo campo da mesma conversa. O envio continua manual.
+
+| Situação a verificar | Resultado esperado |
+|---|---|
+| Primeiro repasse, inclusive com um único editor | Pedir o clique e deixar o campo vazio até a escolha. |
+| Próximo repasse após confirmar, com a mesma conversa e o mesmo campo vazio | Reutilizar a escolha sem exigir outro clique. |
+| Campo substituído, conversa alterada ou vínculo refeito | Invalidar a escolha anterior e pedir uma nova. |
+| Cancelamento com pedido de clique pendente ou escolha já existente | Descartar o pedido e a escolha. Um clique posterior nas notas não escolhe o próximo destino. |
+| Campo escolhido com rascunho | Preservar o rascunho e avisar o usuário. |
+
+Esta é a decisão de uso para a próxima versão. A execução será verificada no ramo de desenvolvimento com os [três cenários de cancelamento](testes/0.2.4/teste-cancelamento.cjs) e os fluxos de primeiro uso e reutilização.
+
 ## [Revisão da 0.2.4](0.2.4.md)
 
 Passaram os 13 testes anteriores e os 24 cenários do projeto. Um [teste adicional](testes/0.2.4/teste-cancelamento.cjs) reproduziu o uso de um pedido de clique antigo após descarte, mudança de conversa e renovação do vínculo. O repasse seguinte entrou no campo de notas em três páginas de teste.
