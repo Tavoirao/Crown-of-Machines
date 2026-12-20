@@ -231,6 +231,27 @@ async function main(){
     assert.equal(await logged(),5)
     console.log('ok a espera sobreviveu a recarregar, ENVIEI NOS DOIS:',await status())
 
+    // Caso da revisão da 0.2.7: a página remonta o editor assim que o conteúdo muda. A Ponte escreveu, mas não diz que deu certo:
+    // avisa que a caixa foi trocada, não oferece repetir e deixa o texto copiado. Nada é registrado.
+    await send(claude)   // a mensagem para os dois foi enviada: a caixa do Ronan está vazia de novo
+    await claude.evaluate(()=>{
+      const el=document.querySelector('#host .ProseMirror')
+      new MutationObserver((list,observer)=>{
+        observer.disconnect()
+        const host=document.getElementById('host');host.replaceChildren();window.inside=window.tiptap(host)
+      }).observe(el,{childList:true,subtree:true,characterData:true})
+    })
+    const fourth='Ronan, a quarta: quem cuida do banco da guilda no domingo?'
+    await copy(fourth)
+    await press('#g2r',/A página trocou a caixa do Ronan/)
+    assert.doesNotMatch(await status(),/Pronto|O texto está na caixa/)
+    assert.equal(await claude.evaluate('window.inside()+window.other()'),'')
+    assert.equal(await panel.isVisible('#again'),false)
+    assert.ok((await panel.evaluate(()=>navigator.clipboard.readText())).endsWith(fourth))
+    console.log('ok editor remontado durante a escrita:',await status())
+    await press('#no',/Descartada/)
+    assert.equal(await logged(),5)
+
     // As caixas de notas das páginas de mentira ficam depois da caixa de mensagem e nunca podem ser preenchidas.
     for(const page of [gpt,claude]) assert.equal(await page.evaluate('document.getElementById("notas").value+window.other()'),'')
     const {log}=await panel.evaluate(()=>chrome.storage.local.get('log'))
@@ -244,7 +265,7 @@ async function main(){
     console.log('ok registro e arquivo baixado:',download.suggestedFilename(),saved.length,'caracteres')
     assert.deepEqual(errors,[])
     if(shot) await panel.screenshot({path:shot,fullPage:true})
-    console.log('OK: Ponte carregada no Chrome de teste, cinco repasses, pedido de clique cancelado de quatro jeitos, caixa trocada, registro e arquivo.')
+    console.log('OK: Ponte carregada no Chrome de teste, cinco repasses, pedido de clique cancelado de quatro jeitos, caixa trocada entre repasses e durante a escrita, registro e arquivo.')
   }finally{
     if(context) await context.close()
     fs.rmSync(work,{recursive:true,force:true})

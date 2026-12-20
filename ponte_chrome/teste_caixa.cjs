@@ -33,7 +33,7 @@ async function main(){
       import {EditorState} from '@tiptap/pm/state'
       import {EditorView} from '@tiptap/pm/view'
       import {schema} from 'prosemirror-schema-basic'
-      window.tiptap=el=>{const e=new Editor({element:el,extensions:[StarterKit]});const read=()=>e.getText({blockSeparator:'\\n'});read.clear=()=>e.commands.clearContent();return read}
+      window.tiptap=el=>{const e=new Editor({element:el,extensions:[StarterKit]});const read=()=>e.getText({blockSeparator:'\\n'});read.clear=()=>e.commands.clearContent();read.put=t=>e.commands.setContent(t);return read}
       window.pm=el=>{const v=new EditorView({mount:el},{state:EditorState.create({schema})});const read=()=>v.state.doc.textBetween(0,v.state.doc.content.size,'\\n');read.clear=()=>v.dispatch(v.state.tr.delete(0,v.state.doc.content.size));return read}`)
     need('esbuild').buildSync({entryPoints:[path.join(work,'entrada.js')],bundle:true,outfile:path.join(work,'pacote.js'),logLevel:'error'})
     // A página monta a caixa pedida no endereço (#tipo) e sempre traz caixas de notas à vista, depois da caixa de mensagem.
@@ -52,7 +52,7 @@ async function main(){
       window.notes=()=>document.getElementById('notas').value+document.getElementById('bloco').innerText.trim()
       if(kind==='claude') window.inside=window.tiptap(host)
       if(kind==='gpt'){const box=add(host,'div','min-height:40px');box.id='prompt-textarea';window.inside=window.pm(box)}
-      if(kind==='gpt-antigo'){const box=add(host,'textarea','width:600px;height:60px');box.id='prompt-textarea';window.inputs=0;box.addEventListener('input',()=>window.inputs++);window.inside=()=>box.value;window.inside.clear=()=>{box.value=''}}
+      if(kind==='gpt-antigo'){const box=add(host,'textarea','width:600px;height:60px');box.id='prompt-textarea';window.inputs=0;box.addEventListener('input',()=>window.inputs++);window.inside=()=>box.value;window.inside.clear=()=>{box.value=''};window.inside.put=t=>{box.value=t}}
       if(kind==='duas'){const a=window.tiptap(host),b=window.tiptap(host2);window.inside=()=>a()+b();window.one=a;window.two=b}
       if(kind.startsWith('defeito')){
         // Editor de mentira que aceita a colagem mas troca um pedaço do texto.
@@ -226,6 +226,66 @@ async function main(){
           await page.close()
         }
         console.log('ok caixa trocada       ',world.padEnd(9),'elemento novo ou cópia com os mesmos atributos pede outro clique')
+        // Casos da revisão da 0.2.7: a página reage ao foco ou à própria escrita, com a caixa já escolhida e vazia.
+        for(const [hash,kind,box] of [['gpt-antigo','gpt','#prompt-textarea'],['claude','claude','#host .ProseMirror']]) for(const how of ['recusa','rascunho ao focar','troca ao focar','troca na escrita']) for(const late of [0,25]){
+          // late: a página reage na hora (0) ou um instante depois, como faz um aplicativo que redesenha a tela.
+          if(how==='recusa'&&hash!=='gpt-antigo') continue
+          const {page,write,choose}=await open(hash,world)
+          await choose(box)
+          assert.equal((await write(first,kind)).ok,true)
+          await page.evaluate('window.inside.clear()')
+          await page.evaluate(([box,how,late])=>{
+            const el=document.querySelector(box)
+            const soon=act=>late?setTimeout(act,late):act()
+            document.activeElement?.blur()
+            window.focos=window.entradas=0
+            // A página põe no lugar uma cópia vazia da caixa, com todos os atributos.
+            const swap=()=>{
+              const next=el.cloneNode(true)
+              if('value' in next) next.value='';else next.replaceChildren()
+              el.replaceWith(next)
+              window.inside=()=>('value' in next?next.value:next.innerText).trim()
+            }
+            el.addEventListener('focus',()=>{
+              window.focos++
+              if(how==='rascunho ao focar') soon(()=>window.inside.put('Texto restaurado pela página'))
+              if(how==='troca ao focar') soon(swap)
+            },{once:true})
+            el.addEventListener('input',()=>{window.entradas++;if(how==='recusa') soon(()=>{el.value=''})})
+            // No textarea, a troca vem no evento de entrada. No editor rico, na primeira mudança do conteúdo.
+            if(how==='troca na escrita'){
+              if('value' in el) el.addEventListener('input',()=>soon(swap),{once:true})
+              else new MutationObserver((list,observer)=>{observer.disconnect();soon(swap)}).observe(el,{childList:true,subtree:true,characterData:true})
+            }
+          },[box,how,late])
+          const reply=await write(second,kind),label=hash+' '+how+(late?' (atrasada)':'')+' '+world+': '+JSON.stringify(reply)
+          assert.equal(await page.evaluate('window.focos'),1,label+' (o foco não disparou)')
+          const inside=await page.evaluate('window.inside()')
+          if(how==='recusa'){
+            // A página recusou a entrada e limpou a caixa: uma escrita só, e a Ponte não diz que deu certo.
+            assert.deepEqual(reply,{ok:false,changed:false,how:'textarea'},label)
+            assert.equal(await page.evaluate('window.entradas'),1,label);assert.equal(inside,'',label)
+          }
+          if(how==='rascunho ao focar'){
+            // O rascunho que a página restaurou no foco fica como está, e nada é escrito.
+            assert.deepEqual(reply,{ok:false,changed:false,how:'ocupada'},label)
+            assert.equal(inside,'Texto restaurado pela página',label);assert.equal(await page.evaluate('window.entradas'),0,label)
+          }
+          if(how==='troca ao focar'){
+            // A caixa foi trocada antes da escrita: nada é escrito, e a Ponte pede nova escolha.
+            assert.deepEqual(reply,none,label)
+            assert.equal(inside,'',label);assert.equal(await page.evaluate('window.entradas'),0,label)
+          }
+          if(how==='troca na escrita'){
+            // A caixa foi trocada depois da escrita: não é sucesso, e a caixa que ficou na página está vazia.
+            assert.deepEqual(reply,{ok:false,changed:true,how:'trocada'},label)
+            assert.equal(inside,'',label)
+            if(hash==='gpt-antigo') assert.equal(await page.evaluate('window.entradas'),1,label)
+          }
+          assert.equal(await page.evaluate('window.notes()'),'',label)
+          await page.close()
+        }
+        console.log('ok reação da página    ',world.padEnd(9),'rascunho no foco fica intacto, e caixa trocada no foco ou na escrita não vira sucesso')
         // 7. Casos da revisão da 0.2.4: pedido cancelado, painel sem pedido esperando e vínculo refeito. Clique atrasado nas notas não marca nada.
         {
           const {page,write,aim,disarm,marks,sent,empty}=await open('duas',world)

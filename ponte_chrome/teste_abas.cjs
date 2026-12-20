@@ -1,8 +1,8 @@
-// Simula a interface da Ponte 0.2.7. Não abre o Chrome nem os chats.
+// Simula a interface da Ponte 0.2.8. Não abre o Chrome nem os chats.
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict')
 const session={},local={},tabs={}
 let updated=()=>{},removed=()=>{}
-let changed=()=>{},blocked=false,heard=async()=>{}
+let changed=()=>{},blocked=false,mute=false,heard=async()=>{}
 function bind(key,href,doc='doc'){
   const u=new URL(href)
   session[key]={windowId:1,id:key,path:u.pathname,origin:u.origin,doc:u.hash?doc:null}
@@ -30,7 +30,7 @@ const chrome={
     assert.equal(args[1],target.tabId)
     writes.push({tab:target.tabId,world,text:args[0]})
     return [{result:fits(world,target.tabId)}]}}}
-const navigator={clipboard:{readText:async()=>{if(blocked) throw Error('sem permissão');return clip},writeText:async text=>{clip=text}}}
+const navigator={clipboard:{readText:async()=>{if(blocked) throw Error('sem permissão');return clip},writeText:async text=>{if(mute) throw Error('sem permissão');clip=text}}}
 const tick=()=>new Promise(done=>setTimeout(done,10))
 // Abre a Ponte do zero, como quando o painel lateral é aberto.
 async function boot(){
@@ -383,15 +383,40 @@ async function test(){
     assert.equal(ctx.identify(address),undefined,address)
   assert.equal(ctx.identify('https://claude.ai/chat/0f6c1c0e-7f1b-4e0e-9a55-2f1a6b2f8c11'),'claude')
   assert.equal(ctx.identify('https://chatgpt.com/c/6b27e69f-1b30-83ac-8f6c-04f515c4e64f'),'gpt')
-  // 28. A conversa baixada traz hora, autor e destino de cada mensagem.
+  // 28. Caso da revisão da 0.2.7: a página trocou a caixa durante a escrita. A Ponte não diz que deu certo,
+  // não oferece repetir a entrega e deixa o texto copiado para o Gustavo conferir e colar à mão.
+  const gone={ok:false,changed:true,how:'trocada'}
+  fits=()=>gone
+  clip='Resposta escrita numa caixa que a página trocou na mesma hora.'
+  seen=writes.length;aims.length=0
+  await el('g2r').onclick()
+  assert.equal(writes.length,seen+1);assert.equal(aims.length,0)
+  assert.match(status(),/A página trocou a caixa do Ronan.*Olhe a caixa dele.*Ctrl \+ V.*ENVIEI/);assert.doesNotMatch(status(),/Pronto|O texto está na caixa/)
+  assert.ok(!shown('again'));assert.ok(!shown('manual'));assert.ok(clip.startsWith('[Ponte · Guilherme (ChatGPT) para Ronan'));assert.ok(shown('yes')&&shown('no'))
+  await el('no').onclick()
+  // Se nem copiar deu, o texto aparece na caixa de baixo.
+  clip='Outra resposta, numa caixa trocada, com a cópia bloqueada.'
+  mute=true
+  await el('g2r').onclick()
+  assert.match(status(),/A página trocou a caixa do Ronan.*copie o texto de baixo e cole lá/);assert.ok(shown('manual'));assert.ok(el('manual').value.endsWith('com a cópia bloqueada.'))
+  mute=false
+  await el('no').onclick()
+  // Para os dois, com a caixa do Ronan trocada na escrita.
+  el('mine').value='Mensagem para os dois, com a caixa de um deles trocada na escrita.'
+  fits=(world,tab)=>tab==='claude'?gone:fine
+  await el('both').onclick()
+  assert.match(status(),/Guilherme: já está na caixa.*Ronan: a página trocou a caixa na hora da escrita.*cole com Ctrl \+ V/);assert.ok(clip.startsWith('[Ponte · Gustavo para os dois'))
+  await el('no').onclick()
+  fits=()=>fine
+  // 29. A conversa baixada traz hora, autor e destino de cada mensagem.
   const text=ctx.transcript(log())
   assert.match(text,/GUILHERME \(ChatGPT\) → RONAN \(Claude\)/);assert.match(text,/GUSTAVO → OS DOIS/);assert.match(text,/também no diário do painel/)
-  // 29. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
+  // 30. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
   tabs.claude.url='https://claude.ai/chat/3'
   seen=writes.length
   clip='Sétima resposta, que não deve sair porque a aba mudou.'
   await el('g2r').onclick()
   assert.equal(writes.length,seen);assert.match(status(),/Falta vincular/);assert.ok(!shown('yes'))
-  console.log('OK: 29 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
+  console.log('OK: 30 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})

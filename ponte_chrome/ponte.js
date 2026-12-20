@@ -112,7 +112,7 @@ function transcript(log){
   const two=n=>String(n).padStart(2,'0')
   const stamp=t=>{const d=new Date(t);return two(d.getDate())+'/'+two(d.getMonth()+1)+'/'+d.getFullYear()+' '+two(d.getHours())+':'+two(d.getMinutes())+':'+two(d.getSeconds())}
   const names={guilherme:'GUILHERME (ChatGPT)',ronan:'RONAN (Claude)',gustavo:'GUSTAVO','os dois':'OS DOIS'}
-  const head='CROWN OF MACHINES · PONTE 0.2.7 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
+  const head='CROWN OF MACHINES · PONTE 0.2.8 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
     '\nCada entrada contém a cópia original confirmada no botão ENVIEI. Edições feitas no chat não entram nesta cópia.'+
     '\nA Ponte não confere o envio: vale a confirmação dele. A hora é a da confirmação.'
   const body=log.map(m=>'['+stamp(m.t)+'] '+names[m.de]+' → '+names[m.para]+(m.painel?' · também no diário do painel':'')+'\n\n'+m.texto)
@@ -164,6 +164,8 @@ async function deliver(links,target,text){
   if(!await valid()) return 'perdida'
   try{[{result}]=await chrome.scripting.executeScript({target:{tabId:dest.id},world:'ISOLATED',func:chatWrite,args:[text,target,dest.origin,dest.path]})}catch{return await valid()?'incerta':'perdida'}
   if(result?.how==='perdida') return 'perdida'
+  // 0.2.8: a página trocou a caixa durante a escrita. Não é sucesso, e a Ponte não tenta de novo sozinha.
+  if(result?.how==='trocada') return 'trocada'
   if(result?.ok) return 'caixa'
   if(result?.changed) return 'incerta'
   if(result?.how==='ocupada') return 'ocupada'
@@ -183,6 +185,7 @@ const said={
   caixa:name=>'Pronto. O texto está na caixa do '+name+'. Confira e envie.',
   incerta:name=>'Coloquei na caixa do '+name+', mas não consegui conferir: o que ficou lá não bate com o texto copiado. Olhe antes de enviar. Se estiver errado, apague lá e clique em NÃO ENVIEI.',
   copiada:name=>'Está copiado. Clique na caixa do '+name+', Ctrl + V e Enter.',
+  trocada:name=>'A página trocou a caixa do '+name+' bem na hora da escrita, e não consegui conferir se o texto ficou lá. Olhe a caixa dele antes de enviar. Se estiver vazia, cole com Ctrl + V.',
   manual:name=>'Copie o texto de baixo com Ctrl + C e cole no chat do '+name+'.',
   apontar:name=>'Me mostre a caixa: clique uma vez dentro da caixa de mensagem do '+name+', em até 1 minuto. O texto entra sozinho em seguida.',
   ocupada:name=>'A caixa do '+name+' já tem um texto. Não misturei. Apague o que está lá e clique em “Repetir a entrega”.',
@@ -190,12 +193,15 @@ const said={
 async function finish(links,target,out,name){
   let state=await deliver(links,target,out)
   if(state==='fora') state=await copyText(out)?'copiada':'manual'
-  redo=state==='caixa'||state==='incerta'?null:{target,out,name}
+  // Caixa trocada durante a escrita: o texto fica copiado para colar à mão. Se nem copiar deu, ele aparece na caixa de baixo.
+  const loose=state==='manual'||(state==='trocada'&&!await copyText(out))
+  redo=state==='caixa'||state==='incerta'||state==='trocada'?null:{target,out,name}
   show('again',!!redo)
   if(redo) $('again').textContent='Repetir a entrega ao '+name
-  show('manual',state==='manual')
-  if(state==='manual'){$('manual').value=out;$('manual').select()}
-  note(said[state](name)+(state==='apontar'?' Se passar do tempo, clique em “Repetir a entrega”.':pending&&state!=='perdida'&&state!=='ocupada'?AFTER:''))
+  show('manual',loose)
+  if(loose){$('manual').value=out;$('manual').select()}
+  note((state==='trocada'&&loose?said.trocada(name).replace('cole com Ctrl + V','copie o texto de baixo e cole lá'):said[state](name))+
+    (state==='apontar'?' Se passar do tempo, clique em “Repetir a entrega”.':pending&&state!=='perdida'&&state!=='ocupada'?AFTER:''))
   return state
 }
 
@@ -326,7 +332,7 @@ $('both').onclick=async()=>{
     await hold({de:'gustavo',para:'os dois',texto:text,chats:mark(links,['gpt','claude']),rooms:null})
     const r=await deliver(links,'claude',out),g=await deliver(links,'gpt',out)
     $('mine').value=''
-    const loose=[g,r].some(state=>state==='fora'||state==='ocupada'||state==='apontar')
+    const loose=[g,r].some(state=>state==='fora'||state==='ocupada'||state==='apontar'||state==='trocada')
     const copied=loose&&await copyText(out)
     show('manual',loose&&!copied)
     if(loose&&!copied){$('manual').value=out;$('manual').select()}
@@ -344,6 +350,7 @@ $('both').onclick=async()=>{
       return note(report('Guilherme',g,true)+' '+report('Ronan',r,false)+' Confirme somente quando as duas mensagens tiverem sido enviadas.')
     }
     const tell=(state,front)=>state==='caixa'?'já está na caixa, é só enviar':state==='incerta'?'está na caixa, mas confira se entrou inteiro'
+      :state==='trocada'?'a página trocou a caixa na hora da escrita, então olhe a caixa dele e, se estiver vazia, '+(copied?'cole com Ctrl + V':'cole o texto de baixo')
       :state==='apontar'?point(front)
       :(state==='ocupada'?'a caixa já tinha um texto, então apague o que está lá e ':'')+(copied?'cole com Ctrl + V e Enter':'cole o texto de baixo')
     note('Guilherme: '+tell(g,true)+'. Ronan: '+tell(r,false)+'. Comece pelo Guilherme e depois clique em “Ir para o chat do Ronan”. Quando tiver enviado nos dois, clique em ENVIEI NOS DOIS.')
@@ -440,6 +447,7 @@ async function retry(target,links){
   if(state==='caixa') return note('Agora o texto está na caixa do '+name+'. Confira e envie.'+END)
   if(state==='incerta') return note(said.incerta(name))
   $('manual').value=out;show('manual',true)
+  if(state==='trocada') return note(said.trocada(name).replace('cole com Ctrl + V','copie o texto de baixo e cole lá')+END)
   note((state==='ocupada'?'A caixa do '+name+' já tem um texto. Não misturei. Apague o que está lá e cole o texto de baixo.'
     :state==='perdida'?'A aba do '+name+' mudou ou fechou. Abra a conversa dele e clique no ícone da Ponte. Depois copie o texto de baixo e cole lá.'
     :'Não consegui pôr na caixa do '+name+'. Copie o texto de baixo com Ctrl + C e cole no chat dele.')+END)

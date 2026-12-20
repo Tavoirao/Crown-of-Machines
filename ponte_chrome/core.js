@@ -34,6 +34,8 @@ async function localRoom(origin, expected, text) {
 // nem com uma caixa só à vista: sem caixa mostrada, devolve "sem caixa" e a Ponte pede o clique.
 // 0.2.7: a escolha é o próprio elemento que recebeu o clique, guardado no contexto da extensão, fora do alcance da página.
 // Uma cópia dele, mesmo com todos os atributos, é outro elemento e não vale. Por isso esta função só roda no contexto da extensão.
+// 0.2.8: o foco e a própria escrita são pontos de risco, porque a página pode reagir a eles restaurando um rascunho ou trocando a caixa.
+// A caixa é conferida de novo depois do foco, antes de escrever, e outra vez antes de dizer que deu certo.
 // kind não é mais usado. Continua na lista só para a chamada não mudar.
 async function chatWrite(text, kind, origin, path) {
   const same=()=>!origin||(location.origin===origin&&location.pathname===path)
@@ -41,52 +43,69 @@ async function chatWrite(text, kind, origin, path) {
   if(!same()) return lost
   const shown=e=>{const r=e.getBoundingClientRect();return r.width>120&&r.height>8&&getComputedStyle(e).visibility!=='hidden'}
   const usable=e=>shown(e)&&!e.readOnly&&!e.disabled&&(e.matches('textarea')||e.isContentEditable)
-  // A escolha vale se o elemento guardado ainda está nesta página, nesta conversa, e à vista.
-  const TAG='data-ponte-caixa',here=location.origin+location.pathname,kept=globalThis.__ponteCaixa
-  const box=kept&&kept.where===here&&kept.el.isConnected&&kept.el.ownerDocument===document&&usable(kept.el)?kept.el:null
+  // A escolha vale enquanto for este mesmo elemento, guardado pela extensão, ligado a esta página, nesta conversa e à vista.
+  const TAG='data-ponte-caixa',here=location.origin+location.pathname
+  const valid=el=>!!el&&globalThis.__ponteCaixa?.el===el&&globalThis.__ponteCaixa.where===here&&el.isConnected&&el.ownerDocument===document&&usable(el)
+  const box=valid(globalThis.__ponteCaixa?.el)?globalThis.__ponteCaixa.el:null
   // A marca data-ponte-caixa é só um aviso visível de qual caixa foi escolhida. Em qualquer outro elemento ela é apagada.
   for(const stray of document.querySelectorAll('['+TAG+']')) if(stray!==box) stray.removeAttribute(TAG)
-  if(!box) return {ok:false,changed:false,how:'sem caixa'}
+  const none={ok:false,changed:false,how:'sem caixa'},taken={ok:false,changed:false,how:'ocupada'}
+  // A página trocou a caixa depois de a escrita ter começado. Não dá para conferir, então não é sucesso, e a Ponte não escreve de novo sozinha.
+  const swapped={ok:false,changed:true,how:'trocada'}
+  if(!box) return none
   if(box.getAttribute(TAG)!==here) box.setAttribute(TAG,here)
   const plain=box.matches('textarea')
   const raw=()=>(plain?box.value:box.innerText)||''
   const exact=s=>s.normalize('NFC').replace(/[\u200b\ufeff]+/g,'').replace(/\u00a0/g,' ').replace(/\r\n?/g,'\n').replace(/[ \t]+\n/g,'\n').replace(/\n+/g,'\n').trim()
   // 0.2.2: a caixa tem de estar vazia. Um texto que já estava lá não é misturado com a mensagem nova.
-  if(exact(raw())) return {ok:false,changed:false,how:'ocupada'}
+  if(exact(raw())) return taken
   // Mantém os espaços entre palavras e normaliza finais de linha e parágrafos duplicados pelo editor.
   // A única folga é para marcas de negrito, itálico, riscado e código em par, que um editor pode transformar em formatação.
   const soft=s=>exact(s.normalize('NFC').replace(/(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1/g,'$2').replace(/(\*|_|`)(?=\S)(.+?)(?<=\S)\1/g,'$2'))
   const pause=ms=>new Promise(done=>setTimeout(done,ms))
-  const settle=async()=>{for(let i=0;i<16&&!exact(raw());i++) await pause(50)}
+  const settle=async()=>{for(let i=0;i<16&&valid(box)&&!exact(raw());i++) await pause(50)}
   let how
   box.focus()
+  if(!plain&&box.isConnected){
+    const range=document.createRange()
+    range.selectNodeContents(box);range.collapse(false)
+    const selection=getSelection()
+    selection.removeAllRanges();selection.addRange(range)
+  }
+  // Pausa curta para a página reagir ao foco, na hora ou logo depois. Depois dela, a conferência e a escrita vêm juntas, sem nenhuma espera no meio.
+  await pause(60)
   if(!same()) return lost
+  // A página trocou ou tirou a caixa ao receber o foco. Nada foi escrito: a Ponte pede nova escolha.
+  if(!valid(box)) return none
+  // A página restaurou um rascunho ao receber o foco. Ele fica como está.
+  if(exact(raw())) return taken
   if(plain){
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(box,text)
     box.dispatchEvent(new Event('input',{bubbles:true}))
     how='textarea'
   }else{
-    const range=document.createRange()
-    range.selectNodeContents(box);range.collapse(false)
-    const selection=getSelection()
-    selection.removeAllRanges();selection.addRange(range)
-    await pause(40)
-    if(!same()||!box.isConnected||!box.contains(document.activeElement))return lost
-    if(exact(raw()))return {ok:false,changed:false,how:'ocupada'}
+    if(!box.contains(document.activeElement)) return lost
     const data=new DataTransfer()
     data.setData('text/plain',text)
     const paste=new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true})
     box.dispatchEvent(paste)
     how='colar'
     await settle()
+    if(!same()) return lost
+    if(!valid(box)) return swapped
     // Só digita se nenhum editor aceitou a colagem. Evita texto em dobro.
     if(!exact(raw()) && !paste.defaultPrevented){
-      if(!same()||!box.isConnected||!box.contains(document.activeElement))return lost
+      if(!box.contains(document.activeElement)) return lost
       document.execCommand('insertText',false,text)
       how='digitar'
     }
   }
   await settle()
+  // Outra pausa curta, para a página reagir à escrita (por exemplo, remontando o editor) antes da conferência final.
+  await pause(120)
+  if(!same()) return lost
+  // A conferência final só vale no elemento que continua na página. O texto pode ter ido para uma caixa que já saiu da tela.
+  if(!valid(box)) return swapped
   const got=raw()
   const changed=exact(got)!==''
   const ok=exact(got)===exact(text)||soft(got)===soft(text)
