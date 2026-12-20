@@ -20,6 +20,8 @@ const DUO='Se em algum chat o texto sumiu sem você ter enviado, clique em NÃO 
 // Na mensagem para os dois, o aviso de uma caixa não diz para clicar em ENVIEI: a confirmação ali vale pelos dois chats.
 function fact(key,duo){
   const {why,touched}=changed[key],name=chatName[key]
+  // 0.2.11: ao reabrir o painel, a vigia daquela caixa não estava mais na página. A Ponte não sabe como a caixa ficou.
+  if(why==='cego') return 'Não estou mais acompanhando a caixa do '+name+'.'+(duo?'':' Olhe a caixa antes de decidir.')
   if(why==='pagina') return 'A página do '+name+' carregou de novo depois que eu escrevi, e o texto saiu da caixa.'+(duo?'':' Se você já tinha enviado, clique em ENVIEI. Se não, clique em NÃO ENVIEI e repasse de novo.')
   return (touched?'A caixa do ':'Atenção: a caixa do ')+name+' '+(SEEN[why]||'mudou')+' depois que eu escrevi'+(touched?'.':', sem toque registrado na página.')+
     (duo?'':touched&&why==='vazia'?' Se você enviou, clique em ENVIEI. Se não enviou, clique em NÃO ENVIEI.'
@@ -32,6 +34,14 @@ function paint(){
   $('status').textContent=[...keys.map(key=>fact(key,duo)),...rest,duo&&keys.length?DUO:''].map(part=>part.trim()).filter(Boolean).join(' ')
 }
 const note=(...parts)=>{base=parts;paint()}
+// 0.2.11. O que a Ponte sabe das caixas desta mensagem fica guardado junto com ela (olho), para valer depois de fechar e reabrir o painel:
+// os avisos que já chegaram e, de cada caixa que ainda está sendo olhada, a aba e o código da vigia.
+function keep(){
+  if(!pending||pending.confirmado) return
+  const vigias={}
+  for(const item of Object.values(watch)) if(item.entry===pending) vigias[item.target]={tab:item.tab,vez:item.vez}
+  try{chrome.storage.local.set({olho:{avisos:changed,vigias}}).catch(()=>{})}catch{}
+}
 const show=(id,on)=>{$(id).style.display=on?'block':'none'}
 const flat=text=>text.replace(/\s+/g,' ').trim()
 const within=(promise,ms)=>Promise.race([promise,new Promise((_,fail)=>setTimeout(fail,ms))])
@@ -134,7 +144,7 @@ function transcript(log){
   const two=n=>String(n).padStart(2,'0')
   const stamp=t=>{const d=new Date(t);return two(d.getDate())+'/'+two(d.getMonth()+1)+'/'+d.getFullYear()+' '+two(d.getHours())+':'+two(d.getMinutes())+':'+two(d.getSeconds())}
   const names={guilherme:'GUILHERME (ChatGPT)',ronan:'RONAN (Claude)',gustavo:'GUSTAVO','os dois':'OS DOIS'}
-  const head='CROWN OF MACHINES · PONTE 0.2.10 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
+  const head='CROWN OF MACHINES · PONTE 0.2.11 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
     '\nCada entrada contém a cópia original confirmada no botão ENVIEI. Edições feitas no chat não entram nesta cópia.'+
     '\nA Ponte não confere o envio: vale a confirmação dele. A hora é a da confirmação.'
   const body=log.map(m=>'['+stamp(m.t)+'] '+names[m.de]+' → '+names[m.para]+(m.painel?' · também no diário do painel':'')+'\n\n'+m.texto)
@@ -144,7 +154,7 @@ function transcript(log){
 // 0.2.1. O clique de repasse só entrega o texto ao chat. Nada vai ao registro nem ao diário do painel
 // até Gustavo dizer que enviou (ENVIEI) ou que desistiu (NÃO ENVIEI). A espera sobrevive a fechar o painel lateral.
 async function hold(entry){
-  await chrome.storage.local.set({pending:entry})
+  await chrome.storage.local.set({pending:entry,olho:{avisos:{},vigias:{}}})
   pending=entry;changed={}
   wait()
 }
@@ -156,6 +166,8 @@ function wait(){
 async function release(){
   await chrome.storage.local.remove('pending')
   pending=redo=pair=null;asked={};changed={}
+  // O que a Ponte sabia das caixas desta mensagem acaba com ela. Uma chave por chamada, e só depois de a mensagem já não contar: aviso atrasado não regrava nada.
+  await chrome.storage.local.remove('olho')
   await disarm()
   for(const id of ['yes','no','again','other','manual']) show(id,false)
   $('manual').value=''
@@ -196,6 +208,7 @@ async function deliver(links,target,text){
     delete early[dest.id]
     if(result.vez&&before?.vez===result.vez){changed[target]={why:before.why,touched:before.touched};paint()}
     else if(result.vez) watch[dest.id]={tab:dest.id,target,vez:result.vez,entry:pending}
+    keep()
     return 'caixa'
   }
   if(result?.changed) return 'incerta'
@@ -439,13 +452,45 @@ $('wipe').onclick=async()=>{
 
 $('mine').oninput=update
 $('fill').onchange=()=>chrome.storage.local.set({fill:$('fill').checked})
-chrome.storage.local.get(['log','fill','pending']).then(({log=[],fill,pending:kept})=>{
+// 0.2.11. Painel reaberto com uma mensagem à espera. Os avisos que já tinham chegado voltam para a tela.
+// De cada caixa que ainda estava sendo olhada, a Ponte pergunta à própria página o que a vigia viu enquanto o painel esteve fechado (chatSeen).
+// Se a vigia continua olhando, a observação segue. Se viu uma mudança, entra o aviso. Se não está mais lá, a Ponte diz que parou de acompanhar.
+// Enquanto pergunta, a Ponte fica ocupada: um aviso que chegue nesse meio-tempo fica guardado e vale.
+async function back(olho){
+  const entry=pending,keys=['gpt','claude']
+  for(const key of keys){
+    const kept=olho?.avisos?.[key]
+    if(kept&&typeof kept.why==='string') changed[key]={why:kept.why,touched:kept.touched===true}
+  }
+  paint()
+  const live=keys.filter(key=>olho?.vigias?.[key]&&!changed[key])
+  if(!live.length) return
+  busy=true;update()
+  try{
+    const links=await chrome.storage.session.get(null)
+    for(const key of live){
+      const old=olho.vigias[key]
+      let seen
+      delete early[old.tab]
+      if(links[key]?.id===old.tab) try{[{result:seen}]=await within(chrome.scripting.executeScript({target:{tabId:old.tab},world:'ISOLATED',func:chatSeen,args:[old.vez]}),1500)}catch{}
+      if(pending!==entry) return
+      const late=early[old.tab]
+      delete early[old.tab]
+      if(late?.vez===old.vez) changed[key]={why:late.why,touched:late.touched}
+      else if(seen?.on===true) watch[old.tab]={tab:old.tab,target:key,vez:old.vez,entry}
+      else changed[key]=typeof seen?.why==='string'?{why:seen.why,touched:seen.touched===true}:{why:'cego'}
+    }
+    paint();keep()
+  }finally{busy=false;update()}
+}
+chrome.storage.local.get(['log','fill','pending','olho']).then(({log=[],fill,pending:kept,olho})=>{
   count(log.length)
   if(fill===false) $('fill').checked=false
   if(kept){
     pending=kept
     wait()
     note(kept.confirmado?'Registro local incompleto. Confira o diário e conclua o registro sem repetir o envio.':'Ficou uma mensagem sem confirmar, de '+(who[kept.de]?.short||'Gustavo')+'. Você enviou? Clique em ENVIEI ou em NÃO ENVIEI.')
+    if(!kept.confirmado) back(olho).catch(()=>{})
   }
 })
 // 0.2.2. Se as conversas vinculadas mudarem, nada que foi preparado para as antigas pode ser reaproveitado nas novas.
@@ -473,6 +518,7 @@ async function disarm(only){
     if(aims[item.tab]===item) delete aims[item.tab]
     if(watch[item.tab]===item) delete watch[item.tab]
   }
+  if(live.length) keep()
   for(const tab of new Set(live.map(item=>item.tab))) try{await within(chrome.scripting.executeScript({target:{tabId:tab},world:'ISOLATED',func:chatDisarm,args:[false]}),1500)}catch{}
 }
 // 0.2.9. A caixa mudou depois do "Pronto". A Ponte só conta o que viu, não escreve de novo e não confirma envio nenhum.
@@ -484,7 +530,7 @@ function moved(seen,why,touched){
   delete watch[seen.tab]
   if(!pending||seen.entry!==pending) return
   changed[seen.target]={why,touched}
-  paint()
+  paint();keep()
 }
 // Mensagem para os dois: entrega de novo ao chat que ficou esperando o clique na caixa. Chamada com busy ligado.
 async function retry(target,links){
@@ -550,7 +596,7 @@ chrome.runtime?.onMessage?.addListener((message,sender,reply)=>{
 })
 chrome.tabs.onRemoved.addListener(id=>{
   if(aims[id]) ended(aims[id],'conversa')
-  delete watch[id]
+  if(watch[id]){delete watch[id];keep()}
   check()
 })
 chrome.tabs.onUpdated.addListener((id,change)=>{

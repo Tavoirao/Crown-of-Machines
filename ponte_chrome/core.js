@@ -139,23 +139,39 @@ async function chatWrite(text, kind, origin, path) {
     for(const type of TOUCH) document.removeEventListener(type,seen,true)
     if(globalThis.__ponteVigia?.stop===stop) globalThis.__ponteVigia=null
   }
-  const look=()=>{
+  // Uma conferência da caixa, agora. A vigia chama a cada 60 ms. Desde a 0.2.11, o painel reaberto também pede uma (chatSeen),
+  // para não depender da próxima olhada: numa aba escondida o navegador espaça os temporizadores.
+  const peek=()=>{
     if(!on) return
     if(!same()||Date.now()>until) return stop()
     const now=valid(box)?raw():null
     const why=now===null?'trocada':exact(now)===exact(text)||soft(now)===soft(text)?'':exact(now)?'outro':'vazia'
-    if(why){
-      stop()
-      try{chrome.runtime.sendMessage({ponte:'mudou',vez,motivo:why,tocou:touched}).catch(()=>{})}catch{}
-      return
-    }
+    if(!why) return
+    stop()
+    // 0.2.11: o que a vigia viu fica guardado aqui na página. Se o painel estiver fechado nesta hora, ele pergunta ao reabrir (chatSeen).
+    globalThis.__ponteVisto={vez,motivo:why,tocou:touched}
+    try{chrome.runtime.sendMessage({ponte:'mudou',vez,motivo:why,tocou:touched}).catch(()=>{})}catch{}
+  }
+  const look=()=>{
+    peek()
     // unref só existe fora do navegador: evita prender um teste de unidade que chegue até aqui.
-    setTimeout(look,60)?.unref?.()
+    if(on) setTimeout(look,60)?.unref?.()
   }
   for(const type of TOUCH) document.addEventListener(type,seen,true)
-  globalThis.__ponteVigia={stop}
+  globalThis.__ponteVigia={stop,vez,peek}
   setTimeout(look,60)?.unref?.()
   return {ok,changed,how,vez}
+}
+
+// 0.2.11. Executada na aba de chat quando o painel reabre com uma mensagem à espera. Só responde: não escreve, não mexe na caixa nem na vigia.
+// Diz se a vigia daquela escrita (vez) continua olhando, depois de uma conferência da caixa feita na hora. Se ela já avisou, diz o que viu.
+// Sem vigia e sem aviso guardado, a resposta é só "não está olhando": a página carregou de novo ou a vigia parou por outro motivo.
+function chatSeen(vez) {
+  // Antes de responder, a vigia confere a caixa na hora. Assim a resposta vale para o estado de agora, não para o da última olhada.
+  if(globalThis.__ponteVigia?.vez===vez) globalThis.__ponteVigia.peek()
+  if(globalThis.__ponteVigia?.vez===vez) return {on:true}
+  const last=globalThis.__ponteVisto
+  return last?.vez===vez?{on:false,why:last.motivo,touched:last.tocou===true}:{on:false}
 }
 
 // Executada na aba de chat quando ainda não há caixa mostrada nesta conversa. Não escreve nada.

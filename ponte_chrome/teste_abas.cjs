@@ -1,4 +1,4 @@
-// Simula a interface da Ponte 0.2.10. Não abre o Chrome nem os chats.
+// Simula a interface da Ponte 0.2.11. Não abre o Chrome nem os chats.
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict')
 const session={},local={},tabs={}
 let updated=()=>{},removed=()=>{}
@@ -10,13 +10,15 @@ function bind(key,href,doc='doc'){
 }
 bind('gpt','https://chatgpt.com/c/1');bind('claude','https://claude.ai/chat/2')
 let clip='',room=true,fits=()=>({ok:true,changed:true,how:'colar'})
-const posts=[],writes=[],opened=[],aims=[],disarms=[]
+const posts=[],writes=[],opened=[],aims=[],disarms=[],probes=[]
+// O que a página responde quando o painel reaberto pergunta pela vigia (chatSeen).
+let sight=()=>({on:true})
 let armed='armada'
 const chrome={
   runtime:{onMessage:{addListener(listener){heard=listener}}},
   storage:{onChanged:{addListener(listener){changed=listener}},
     session:{get:async()=>session,clear:async()=>{for(const key in session) delete session[key]}},
-    local:{get:async()=>structuredClone(local),set:async value=>{Object.assign(local,structuredClone(value))},remove:async key=>{delete local[key]}}},
+    local:{get:async()=>structuredClone(local),set:async value=>{Object.assign(local,structuredClone(value))},remove:async keys=>{for(const key of [].concat(keys)) delete local[key]}}},
   windows:{getCurrent:async()=>({id:1})},
   tabs:{onRemoved:{addListener(listener){removed=listener}},onUpdated:{addListener(listener){updated=listener}},get:async id=>tabs[id],update:async id=>{opened.push(id);return {active:true}}},
   scripting:{executeScript:async({target,func,args,world})=>{
@@ -26,6 +28,7 @@ const chrome={
     if(func.name==='chatAim'){aims.push({tab:target.tabId,token:args[2]});return [{result:armed}]}
     // Com "!" quando a chamada também apaga a caixa escolhida naquela aba.
     if(func.name==='chatDisarm'){disarms.push(target.tabId+(args[0]?'!':''));return [{result:true}]}
+    if(func.name==='chatSeen'){probes.push({tab:target.tabId,vez:args[0]});return [{result:sight(target.tabId,args[0])}]}
     assert.equal(func.name,'chatWrite')
     assert.equal(args[1],target.tabId)
     writes.push({tab:target.tabId,world,text:args[0]})
@@ -510,15 +513,100 @@ async function test(){
   assert.match(status(),/^A caixa do Ronan ficou vazia depois que eu escrevi\. Se você enviou, clique em ENVIEI\. Se não enviou, clique em NÃO ENVIEI\.$/)
   await el('no').onclick()
   fits=()=>fine
-  // 31. A conversa baixada traz hora, autor e destino de cada mensagem.
+  // 31. Casos da revisão da 0.2.10: o painel é fechado e reaberto com uma mensagem à espera.
+  // a) O aviso que já tinha chegado volta para a tela. A Ponte não pergunta nada à página daquela caixa.
+  fits=()=>({...fine,vez:'r1'})
+  clip='Resposta conferida, com aviso, antes de o painel ser fechado.'
+  await el('g2r').onclick()
+  assert.deepEqual(local.olho,{avisos:{},vigias:{claude:{tab:'claude',vez:'r1'}}})
+  await told('claude','r1','vazia',false)
+  assert.deepEqual(local.olho,{avisos:{claude:{why:'vazia',touched:false}},vigias:{}})
+  probes.length=0
+  ;({el,ctx}=await boot())
+  assert.match(status(),/^Atenção: a caixa do Ronan ficou vazia depois que eu escrevi, sem toque registrado na página\..*Ficou uma mensagem sem confirmar, de Guilherme/);assert.doesNotMatch(status(),/Pronto\.|O texto está na caixa/)
+  assert.deepEqual(probes,[]);assert.ok(shown('yes')&&shown('no'));assert.equal(el('yes').disabled,false)
+  // Outro recado depois de reaberto também não apaga o aviso.
+  await el('r2g').onclick()
+  assert.match(status(),/^Atenção: a caixa do Ronan ficou vazia.*Antes, diga se a mensagem anterior foi enviada/)
+  await el('no').onclick()
+  assert.equal(local.pending,undefined);assert.equal(local.olho,undefined)
+  // b) Mensagem para os dois, com as duas caixas ainda sendo olhadas. Ao reabrir, a Ponte pergunta às duas páginas.
+  // A do Guilherme continua olhando. A do Ronan viu a caixa esvaziar com o painel fechado.
+  el('mine').value='Mensagem para os dois, com o painel fechado no meio da espera.'
+  fits=(world,tab)=>({...fine,vez:tab==='gpt'?'g2':'c2'})
+  await el('both').onclick()
+  assert.deepEqual(local.olho,{avisos:{},vigias:{claude:{tab:'claude',vez:'c2'},gpt:{tab:'gpt',vez:'g2'}}})
+  sight=tab=>tab==='claude'?{on:false,why:'vazia',touched:false}:{on:true}
+  probes.length=0
+  ;({el,ctx}=await boot())
+  assert.deepEqual(probes,[{tab:'gpt',vez:'g2'},{tab:'claude',vez:'c2'}])
+  assert.match(status(),/^Atenção: a caixa do Ronan ficou vazia depois que eu escrevi, sem toque registrado na página\. Ficou uma mensagem sem confirmar, de Gustavo.*Se em algum chat o texto sumiu/)
+  assert.doesNotMatch(status(),/caixa do Guilherme|já está na caixa/);assert.equal(el('yes').disabled,false)
+  // A vigia do Guilherme voltou a valer: um aviso dela, depois de reaberto, entra junto com o do Ronan.
+  await told('gpt','g2','outro',true)
+  assert.match(status(),/^A caixa do Guilherme ficou com um texto diferente do que eu pus depois que eu escrevi\. Atenção: a caixa do Ronan ficou vazia/)
+  assert.deepEqual(local.olho,{avisos:{claude:{why:'vazia',touched:false},gpt:{why:'outro',touched:true}},vigias:{}})
+  await el('no').onclick()
+  // c) A vigia não está mais na página (ela carregou de novo com o painel fechado), ou a aba nem responde.
+  // A Ponte não afirma nada sobre a caixa: diz que parou de acompanhar.
+  for(const gone of ['sem vigia','sem resposta']){
+    fits=()=>({...fine,vez:'r3'})
+    clip='Resposta conferida, e a página fica '+gone+' quando o painel reabre.'
+    await el('g2r').onclick()
+    sight=()=>{if(gone==='sem resposta') throw Error('aba fechada');return {on:false}}
+    ;({el,ctx}=await boot())
+    assert.match(status(),/^Não estou mais acompanhando a caixa do Ronan\. Olhe a caixa antes de decidir\. Ficou uma mensagem sem confirmar, de Guilherme/,gone)
+    assert.deepEqual(local.olho,{avisos:{claude:{why:'cego'}},vigias:{}},gone)
+    // Reaberto de novo, o recado é o mesmo, sem nova pergunta à página.
+    probes.length=0
+    ;({el,ctx}=await boot())
+    assert.match(status(),/^Não estou mais acompanhando a caixa do Ronan/,gone);assert.deepEqual(probes,[],gone)
+    await el('no').onclick()
+  }
+  // d) O aviso chega bem na hora em que a Ponte está perguntando. Vale o aviso.
+  fits=()=>({...fine,vez:'r4'})
+  clip='Resposta conferida, com o aviso chegando durante a reabertura.'
+  await el('g2r').onclick()
+  sight=(tab,vez)=>{told(tab,vez,'outro',true);return {on:true}}
+  ;({el,ctx}=await boot())
+  assert.match(status(),/^A caixa do Ronan ficou com um texto diferente do que eu pus depois que eu escrevi\. Se foi você que mudou/)
+  await el('no').onclick()
+  // e) Sem aviso e com a vigia ainda olhando: ao reabrir, a tela não afirma nada sobre a caixa, e a observação continua.
+  fits=()=>({...fine,vez:'r5'})
+  clip='Resposta conferida, sem mudança nenhuma enquanto o painel esteve fechado.'
+  await el('g2r').onclick()
+  sight=()=>({on:true})
+  ;({el,ctx}=await boot())
+  assert.match(status(),/^Ficou uma mensagem sem confirmar, de Guilherme/)
+  assert.deepEqual(local.olho,{avisos:{},vigias:{claude:{tab:'claude',vez:'r5'}}})
+  await told('claude','outra','vazia',true)
+  assert.match(status(),/^Ficou uma mensagem sem confirmar, de Guilherme/)
+  await told('claude','r5','vazia',true)
+  assert.match(status(),/^A caixa do Ronan ficou vazia depois que eu escrevi\. Se você enviou, clique em ENVIEI/)
+  // ENVIEI encerra tudo: nada fica guardado para a próxima abertura.
+  await el('yes').onclick()
+  assert.equal(local.pending,undefined);assert.equal(local.olho,undefined)
+  ;({el,ctx}=await boot())
+  assert.doesNotMatch(status(),/ficou vazia|acompanhando|sem confirmar/)
+  // f) A aba vinculada àquele chat já é outra: a Ponte não pergunta à aba antiga.
+  fits=()=>({...fine,vez:'r6'})
+  clip='Resposta conferida, e o chat do Ronan passa para outra aba com o painel fechado.'
+  await el('g2r').onclick()
+  local.olho.vigias.claude.tab='aba-antiga'
+  probes.length=0
+  ;({el,ctx}=await boot())
+  assert.deepEqual(probes,[]);assert.match(status(),/^Não estou mais acompanhando a caixa do Ronan/)
+  await el('no').onclick()
+  fits=()=>fine;sight=()=>({on:true})
+  // 32. A conversa baixada traz hora, autor e destino de cada mensagem.
   const text=ctx.transcript(log())
   assert.match(text,/GUILHERME \(ChatGPT\) → RONAN \(Claude\)/);assert.match(text,/GUSTAVO → OS DOIS/);assert.match(text,/também no diário do painel/)
-  // 32. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
+  // 33. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
   tabs.claude.url='https://claude.ai/chat/3'
   seen=writes.length
   clip='Sétima resposta, que não deve sair porque a aba mudou.'
   await el('g2r').onclick()
   assert.equal(writes.length,seen);assert.match(status(),/Falta vincular/);assert.ok(!shown('yes'))
-  console.log('OK: 32 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
+  console.log('OK: 33 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})
