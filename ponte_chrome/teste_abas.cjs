@@ -1,4 +1,4 @@
-// Simula a interface da Ponte 0.2.8. Não abre o Chrome nem os chats.
+// Simula a interface da Ponte 0.2.9. Não abre o Chrome nem os chats.
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict')
 const session={},local={},tabs={}
 let updated=()=>{},removed=()=>{}
@@ -408,15 +408,58 @@ async function test(){
   assert.match(status(),/Guilherme: já está na caixa.*Ronan: a página trocou a caixa na hora da escrita.*cole com Ctrl \+ V/);assert.ok(clip.startsWith('[Ponte · Gustavo para os dois'))
   await el('no').onclick()
   fits=()=>fine
-  // 29. A conversa baixada traz hora, autor e destino de cada mensagem.
+  // 29. Casos da revisão da 0.2.8: depois do "Pronto", a página avisa que a caixa mudou.
+  // A Ponte troca o recado, não escreve de novo, não registra nada e deixa a decisão com o Gustavo.
+  const told=(tab,vez,motivo,tocou)=>heard({ponte:'mudou',vez,motivo,tocou},{tab:{id:tab}},()=>{})
+  fits=()=>({...fine,vez:'v1'})
+  clip='Resposta conferida, numa caixa que vai mudar depois.'
+  seen=writes.length
+  await el('g2r').onclick()
+  assert.match(status(),/Pronto\./)
+  await told('gpt','v1','vazia',false)
+  await told('claude','outra-vigia','vazia',false)
+  assert.match(status(),/Pronto\./)
+  await told('claude','v1','vazia',false)
+  assert.match(status(),/Atenção: a caixa do Ronan ficou vazia depois que eu escrevi, sem você mexer na página.*NÃO ENVIEI/);assert.doesNotMatch(status(),/Pronto\.|O texto está na caixa/)
+  assert.equal(writes.length,seen+1);assert.equal(local.pending.texto,clip);assert.ok(shown('yes')&&shown('no'))
+  // Um aviso só por vigia.
+  el('status').textContent='recado de teste'
+  await told('claude','v1','outro',false)
+  assert.equal(status(),'recado de teste')
+  await el('no').onclick()
+  // Com um toque de verdade dele na página, o recado sai sem alarme e muda conforme o que foi visto.
+  for(const [why,pattern] of [['vazia',/A caixa do Ronan ficou vazia depois que eu escrevi\. Se você enviou, clique em ENVIEI/],
+    ['outro',/A caixa do Ronan ficou com um texto diferente do que eu pus depois que eu escrevi\. Se foi você que mudou/],['trocada',/A caixa do Ronan foi trocada pela página depois que eu escrevi\. Olhe a caixa/]]){
+    clip='Resposta conferida, e depois a caixa '+why+' com toque do Gustavo.'
+    await el('g2r').onclick()
+    await told('claude','v1',why,true)
+    assert.match(status(),pattern);assert.doesNotMatch(status(),/Atenção|Pronto\.|O texto está na caixa/)
+    await el('no').onclick()
+  }
+  // Depois de ENVIEI a página é avisada para parar de olhar, e um aviso atrasado não muda o recado.
+  clip='Resposta conferida e confirmada antes de a caixa mudar.'
+  disarms.length=0
+  await el('g2r').onclick();await el('yes').onclick()
+  assert.deepEqual(disarms,['claude'])
+  const settled=status()
+  await told('claude','v1','vazia',false)
+  assert.equal(status(),settled)
+  // A página carrega de novo com o texto conferido esperando.
+  clip='Resposta conferida numa página que carregou de novo.'
+  await el('g2r').onclick()
+  updated('claude',{status:'loading'})
+  assert.match(status(),/A página do Ronan carregou de novo depois que eu escrevi/)
+  await el('no').onclick()
+  fits=()=>fine
+  // 30. A conversa baixada traz hora, autor e destino de cada mensagem.
   const text=ctx.transcript(log())
   assert.match(text,/GUILHERME \(ChatGPT\) → RONAN \(Claude\)/);assert.match(text,/GUSTAVO → OS DOIS/);assert.match(text,/também no diário do painel/)
-  // 30. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
+  // 31. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
   tabs.claude.url='https://claude.ai/chat/3'
   seen=writes.length
   clip='Sétima resposta, que não deve sair porque a aba mudou.'
   await el('g2r').onclick()
   assert.equal(writes.length,seen);assert.match(status(),/Falta vincular/);assert.ok(!shown('yes'))
-  console.log('OK: 30 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
+  console.log('OK: 31 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})

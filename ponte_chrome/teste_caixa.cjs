@@ -90,7 +90,7 @@ async function main(){
       // limit encurta o prazo do pedido. where arma o pedido para outra conversa que não a da página.
       // blind esconde do script o aviso de troca de conversa do navegador, para testar a conferência feita na hora do clique.
       const aim=({ack=true,limit,where,blind}={})=>run('globalThis.chrome=globalThis.chrome||{};globalThis.__avisos=[];'+(blind?'globalThis.navigation=undefined;':'')+
-        'chrome.runtime={sendMessage:async m=>{globalThis.__avisos.push(m.ponte+(m.motivo?":"+m.motivo:"")+"@"+m.pedido);return {ok:'+ack+'}}};'+
+        'chrome.runtime={sendMessage:async m=>{globalThis.__avisos.push(m.ponte+(m.motivo?":"+m.motivo:"")+(m.ponte==="mudou"?(m.tocou?":tocou":":sozinha"):"@"+m.pedido));return {ok:'+ack+'}}};'+
         '('+ctx.chatAim.toString()+')(location.origin,'+(where?JSON.stringify(where):'location.pathname')+',"p1"'+(limit?','+limit:'')+')')
       const sent=()=>run('JSON.stringify(globalThis.__avisos||[])').then(JSON.parse)
       const disarm=clear=>run('('+ctx.chatDisarm.toString()+')('+!!clear+')')
@@ -286,6 +286,41 @@ async function main(){
           await page.close()
         }
         console.log('ok reação da página    ',world.padEnd(9),'rascunho no foco fica intacto, e caixa trocada no foco ou na escrita não vira sucesso')
+        // Casos da revisão da 0.2.8: a caixa muda depois de o texto ter sido conferido. A Ponte continua olhando a caixa escolhida,
+        // avisa uma vez, não escreve de novo e não adivinha o motivo. Só diz se houve ou não um toque de verdade na página.
+        for(const [hash,kind,box] of [['gpt-antigo','gpt','#prompt-textarea'],['claude','claude','#host .ProseMirror']]){
+          const expected={'vazia':['mudou:vazia:sozinha'],'outro texto':['mudou:outro:sozinha'],'trocada':['mudou:trocada:sozinha'],'digitado':['mudou:outro:tocou'],'notas':[],'vigia parada':[],'outra conversa':[]}
+          for(const how of Object.keys(expected)){
+            const site='https://ponte.test',label=hash+' '+how+' '+world
+            const {page,write,choose,disarm,sent}=await open(hash,world,how==='outra conversa'?site+'/chat/a':undefined)
+            await choose(box)
+            const reply=how==='outra conversa'?await write(first,kind,site,'/chat/a'):await write(first,kind)
+            assert.equal(reply.ok,true,label);assert.ok(reply.vez,label+': a escrita conferida não devolveu o código da vigia')
+            const told=async()=>(await sent()).filter(line=>line.startsWith('mudou'))
+            await page.waitForTimeout(250)
+            assert.deepEqual(await told(),[],label+': avisou sem a caixa ter mudado')
+            if(how==='vazia') await page.evaluate('window.inside.clear()')
+            if(how==='outro texto') await page.evaluate('window.inside.clear();window.inside.put("Rascunho que a página pôs")')
+            if(how==='trocada') await page.evaluate(box=>{const el=document.querySelector(box);el.replaceWith(el.cloneNode(true))},box)
+            if(how==='digitado'){await page.click(box);await page.keyboard.type(' e mais isto')}
+            if(how==='notas') await page.fill('#notas','Anotação à parte')
+            if(how==='vigia parada'){await disarm(false);await page.evaluate('window.inside.clear()')}
+            if(how==='outra conversa'){await page.evaluate(()=>history.pushState({},'','/chat/b'));await page.evaluate('window.inside.clear()')}
+            await page.waitForTimeout(350)
+            assert.deepEqual(await told(),expected[how],label)
+            // A Ponte não escreveu de novo: a caixa está como a página ou o Gustavo deixou.
+            if(how==='vazia') assert.equal(await page.evaluate('window.inside()'),'',label)
+            if(how==='outro texto') assert.equal(await page.evaluate('window.inside()'),'Rascunho que a página pôs',label)
+            // Um aviso só: outra mudança depois do primeiro não gera mais nada.
+            if(how==='vazia'){
+              await page.evaluate('window.inside.put("Outra mudança, depois do aviso")')
+              await page.waitForTimeout(250)
+              assert.deepEqual(await told(),expected[how],label+': avisou duas vezes')
+            }
+            await page.close()
+          }
+        }
+        console.log('ok caixa vigiada       ',world.padEnd(9),'mudança depois do Pronto gera um aviso só, sem nova escrita')
         // 7. Casos da revisão da 0.2.4: pedido cancelado, painel sem pedido esperando e vínculo refeito. Clique atrasado nas notas não marca nada.
         {
           const {page,write,aim,disarm,marks,sent,empty}=await open('duas',world)

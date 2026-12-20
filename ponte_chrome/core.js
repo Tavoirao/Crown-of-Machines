@@ -36,8 +36,12 @@ async function localRoom(origin, expected, text) {
 // Uma cópia dele, mesmo com todos os atributos, é outro elemento e não vale. Por isso esta função só roda no contexto da extensão.
 // 0.2.8: o foco e a própria escrita são pontos de risco, porque a página pode reagir a eles restaurando um rascunho ou trocando a caixa.
 // A caixa é conferida de novo depois do foco, antes de escrever, e outra vez antes de dizer que deu certo.
+// 0.2.9: nenhuma pausa garante que a página não vá mexer na caixa depois. Por isso, quando o texto confere, a Ponte continua
+// olhando a caixa enquanto a mensagem espera o ENVIEI e avisa o painel, uma vez, se o conteúdo mudar ou a caixa for trocada.
 // kind não é mais usado. Continua na lista só para a chamada não mudar.
 async function chatWrite(text, kind, origin, path) {
+  // Uma escrita nova encerra a vigia da anterior.
+  globalThis.__ponteVigia?.stop()
   const same=()=>!origin||(location.origin===origin&&location.pathname===path)
   const lost={ok:false,changed:false,how:'perdida'}
   if(!same()) return lost
@@ -119,7 +123,39 @@ async function chatWrite(text, kind, origin, path) {
     document.body.append(frame)
     setTimeout(()=>frame.remove(),5000)
   }
-  return {ok,changed,how}
+  if(!ok) return {ok,changed,how}
+  // A vigia. Olha só a caixa escolhida e só conta o que viu: ficou vazia, ficou com outro texto ou foi trocada.
+  // Não adivinha o motivo. A caixa pode esvaziar porque o Gustavo enviou, porque apagou ou porque o texto se perdeu. Quem decide é ele.
+  // Junto vai um dado a mais: se o navegador registrou algum toque de verdade dele na página depois da escrita (tecla, clique, colagem).
+  // Evento fabricado pela página não conta como toque. Isso só muda a frase do aviso, nunca esconde o aviso.
+  // Ela não escreve nada. Para quando a conversa muda, quando o painel manda (chatDisarm), quando chega outra escrita,
+  // depois do primeiro aviso ou depois de 10 minutos.
+  const vez=Date.now().toString(36)+Math.random().toString(36).slice(2,8),until=Date.now()+600000
+  const TOUCH=['pointerdown','keydown','beforeinput','input','paste','cut','drop','compositionstart']
+  let on=true,touched=false
+  const seen=event=>{if(event.isTrusted) touched=true}
+  const stop=()=>{
+    on=false
+    for(const type of TOUCH) document.removeEventListener(type,seen,true)
+    if(globalThis.__ponteVigia?.stop===stop) globalThis.__ponteVigia=null
+  }
+  const look=()=>{
+    if(!on) return
+    if(!same()||Date.now()>until) return stop()
+    const now=valid(box)?raw():null
+    const why=now===null?'trocada':exact(now)===exact(text)||soft(now)===soft(text)?'':exact(now)?'outro':'vazia'
+    if(why){
+      stop()
+      try{chrome.runtime.sendMessage({ponte:'mudou',vez,motivo:why,tocou:touched}).catch(()=>{})}catch{}
+      return
+    }
+    // unref só existe fora do navegador: evita prender um teste de unidade que chegue até aqui.
+    setTimeout(look,60)?.unref?.()
+  }
+  for(const type of TOUCH) document.addEventListener(type,seen,true)
+  globalThis.__ponteVigia={stop}
+  setTimeout(look,60)?.unref?.()
+  return {ok,changed,how,vez}
 }
 
 // Executada na aba de chat quando ainda não há caixa mostrada nesta conversa. Não escreve nada.
@@ -136,6 +172,7 @@ function chatAim(origin, path, token, limit=60000) {
   const TAG='data-ponte-caixa',EDIT='[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"],textarea'
   const forget=()=>{globalThis.__ponteCaixa=null;for(const stale of document.querySelectorAll('['+TAG+']')) stale.removeAttribute(TAG)}
   globalThis.__ponteMira?.stop()
+  globalThis.__ponteVigia?.stop()
   forget()
   const say=async message=>{try{return await chrome.runtime.sendMessage({...message,pedido:token})}catch{}}
   const other=event=>{try{return new URL(event.destination.url).pathname!==path}catch{return true}}
@@ -176,10 +213,11 @@ function chatAim(origin, path, token, limit=60000) {
   return 'armada'
 }
 
-// 0.2.5. Cancela nesta página um pedido de clique que ainda estivesse esperando.
+// 0.2.5. Cancela nesta página um pedido de clique que ainda estivesse esperando. Desde a 0.2.9, encerra também a vigia da caixa.
 // Com clear, apaga também a caixa que já estava mostrada (ao vincular a conversa de novo e, desde a 0.2.6, ao descartar com NÃO ENVIEI).
 function chatDisarm(clear) {
   globalThis.__ponteMira?.stop()
+  globalThis.__ponteVigia?.stop()
   if(clear){
     globalThis.__ponteCaixa=null
     for(const stale of document.querySelectorAll('[data-ponte-caixa]')) stale.removeAttribute('data-ponte-caixa')

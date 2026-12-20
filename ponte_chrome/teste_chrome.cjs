@@ -130,7 +130,13 @@ async function main(){
     assert.equal(await claude.evaluate('!!document.getElementById("ponte-moldura")'),true)
     if(shot){await panel.bringToFront();await panel.screenshot({path:shot.replace(/\.png$/,'-espera.png'),fullPage:true})}
     console.log('ok Guilherme → Ronan, ainda sem registro:',await status())
+    // Caso da revisão da 0.2.8, de ponta a ponta: a caixa esvazia depois do "Pronto", sem toque nenhum na página.
+    // O recado muda, a Ponte não escreve de novo e nada é registrado até o ENVIEI.
     await send(claude)
+    await until(/Atenção: a caixa do Ronan ficou vazia depois que eu escrevi, sem você mexer na página/)
+    assert.equal(await claude.evaluate('window.inside()+window.other()'),'')
+    assert.equal(await logged(),0)
+    console.log('ok a caixa mudou depois do Pronto:',await status())
     await press('#yes',/Registrada na Ponte/)
     assert.equal(await logged(),1)
     console.log('ok ENVIEI:',await status())
@@ -265,7 +271,7 @@ async function main(){
     console.log('ok registro e arquivo baixado:',download.suggestedFilename(),saved.length,'caracteres')
     assert.deepEqual(errors,[])
     if(shot) await panel.screenshot({path:shot,fullPage:true})
-    console.log('OK: Ponte carregada no Chrome de teste, cinco repasses, pedido de clique cancelado de quatro jeitos, caixa trocada entre repasses e durante a escrita, registro e arquivo.')
+    console.log('OK: Ponte carregada no Chrome de teste, cinco repasses, pedido de clique cancelado de quatro jeitos, caixa trocada entre repasses e durante a escrita, caixa vigiada depois do Pronto, registro e arquivo.')
   }finally{
     if(context) await context.close()
     fs.rmSync(work,{recursive:true,force:true})

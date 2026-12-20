@@ -8,7 +8,7 @@ const chatName={gpt:'Guilherme',claude:'Ronan'}
 const UNBOUND='Falta vincular. Abra a conversa do ChatGPT e a do Claude e clique no ícone da Ponte em cada uma.'
 const AFTER=' Depois de enviar, clique em ENVIEI aqui na Ponte.'
 const FIRST='Antes, diga se a mensagem anterior foi enviada: clique em ENVIEI ou em NÃO ENVIEI.'
-let busy=false,ready=false,panel=false,last='',doubt='',redo=null,pair=null,pending=null,armed=0,asked={},aims={}
+let busy=false,ready=false,panel=false,last='',doubt='',redo=null,pair=null,pending=null,armed=0,asked={},aims={},watch={}
 const note=text=>{$('status').textContent=text}
 const show=(id,on)=>{$(id).style.display=on?'block':'none'}
 const flat=text=>text.replace(/\s+/g,' ').trim()
@@ -112,7 +112,7 @@ function transcript(log){
   const two=n=>String(n).padStart(2,'0')
   const stamp=t=>{const d=new Date(t);return two(d.getDate())+'/'+two(d.getMonth()+1)+'/'+d.getFullYear()+' '+two(d.getHours())+':'+two(d.getMinutes())+':'+two(d.getSeconds())}
   const names={guilherme:'GUILHERME (ChatGPT)',ronan:'RONAN (Claude)',gustavo:'GUSTAVO','os dois':'OS DOIS'}
-  const head='CROWN OF MACHINES · PONTE 0.2.8 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
+  const head='CROWN OF MACHINES · PONTE 0.2.9 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
     '\nCada entrada contém a cópia original confirmada no botão ENVIEI. Edições feitas no chat não entram nesta cópia.'+
     '\nA Ponte não confere o envio: vale a confirmação dele. A hora é a da confirmação.'
   const body=log.map(m=>'['+stamp(m.t)+'] '+names[m.de]+' → '+names[m.para]+(m.painel?' · também no diário do painel':'')+'\n\n'+m.texto)
@@ -166,7 +166,11 @@ async function deliver(links,target,text){
   if(result?.how==='perdida') return 'perdida'
   // 0.2.8: a página trocou a caixa durante a escrita. Não é sucesso, e a Ponte não tenta de novo sozinha.
   if(result?.how==='trocada') return 'trocada'
-  if(result?.ok) return 'caixa'
+  if(result?.ok){
+    // 0.2.9: a página continua olhando a caixa. Este registro liga um aviso de mudança a esta pendência e a esta aba.
+    if(result.vez) watch[dest.id]={tab:dest.id,target,vez:result.vez,entry:pending}
+    return 'caixa'
+  }
   if(result?.changed) return 'incerta'
   if(result?.how==='ocupada') return 'ocupada'
   if(result?.how==='sem caixa'){
@@ -430,13 +434,30 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   else if(pending&&pending.rooms&&(changes.guilherme||changes.ronan)) note('As salas do painel mudaram e ainda há uma mensagem à espera. Ela não vai entrar no diário novo. Diga se foi enviada: ENVIEI ou NÃO ENVIEI.')
   else if(changes.notice) note(changes.notice.newValue||'')
 })
-// 0.2.5. Cancela os pedidos de clique que ainda estavam esperando (todos, ou só o de um chat).
+// Cancela os pedidos de clique que ainda estavam esperando e as vigias de caixa (todos, ou só os de um chat).
 // Chamado ao descartar, confirmar, desvincular e quando as conversas vinculadas mudam.
-// O pedido sai da lista antes de qualquer espera: a partir daí o painel responde "não" a um clique dele, mesmo que a página demore a ser avisada.
+// O registro sai da lista antes de qualquer espera: a partir daí o painel não atende um clique nem um aviso dele, mesmo que a página demore a ser avisada.
 async function disarm(only){
-  const waiting=Object.values(aims).filter(aim=>!only||aim.target===only)
-  for(const aim of waiting) delete aims[aim.tab]
-  for(const aim of waiting) try{await within(chrome.scripting.executeScript({target:{tabId:aim.tab},world:'ISOLATED',func:chatDisarm,args:[false]}),1500)}catch{}
+  const live=[...Object.values(aims),...Object.values(watch)].filter(item=>!only||item.target===only)
+  for(const item of live){
+    if(aims[item.tab]===item) delete aims[item.tab]
+    if(watch[item.tab]===item) delete watch[item.tab]
+  }
+  for(const tab of new Set(live.map(item=>item.tab))) try{await within(chrome.scripting.executeScript({target:{tabId:tab},world:'ISOLATED',func:chatDisarm,args:[false]}),1500)}catch{}
+}
+// 0.2.9. A caixa mudou depois do "Pronto". A Ponte só conta o que viu, não escreve de novo e não confirma envio nenhum.
+// A decisão continua com o Gustavo: a caixa pode ter esvaziado porque ele enviou, porque apagou ou porque o texto se perdeu.
+// touched diz se o navegador registrou um toque de verdade dele na página depois da escrita. Só muda a frase.
+function moved(seen,why,touched){
+  delete watch[seen.tab]
+  if(busy||!pending||seen.entry!==pending) return
+  const name=chatName[seen.target]
+  if(why==='pagina') return note('A página do '+name+' carregou de novo depois que eu escrevi, e o texto saiu da caixa. Se você já tinha enviado, clique em ENVIEI. Se não, clique em NÃO ENVIEI e repasse de novo.')
+  const what=why==='trocada'?'foi trocada pela página':why==='outro'?'ficou com um texto diferente do que eu pus':'ficou vazia'
+  const head=(touched?'A caixa do ':'Atenção: a caixa do ')+name+' '+what+' depois que eu escrevi'+(touched?'. ':', sem você mexer na página. ')
+  note(head+(touched&&why==='vazia'?'Se você enviou, clique em ENVIEI. Se não enviou, clique em NÃO ENVIEI.'
+    :touched&&why==='outro'?'Se foi você que mudou, confira, envie e clique em ENVIEI. O registro guarda o texto que eu pus.'
+    :'Olhe a caixa antes de enviar. Se o texto não estiver lá, clique em NÃO ENVIEI e repasse de novo.'))
 }
 // Mensagem para os dois: entrega de novo ao chat que ficou esperando o clique na caixa. Chamada com busy ligado.
 async function retry(target,links){
@@ -484,6 +505,9 @@ function ended(aim,why){
 // O clique só vale para o pedido desta aba e desta pendência. Pedido encerrado ou de outra pendência: a resposta é não.
 // Uma Ponte que não fez o pedido não responde nada. Painel fechado: ninguém responde, e a página ignora o clique.
 chrome.runtime?.onMessage?.addListener((message,sender,reply)=>{
+  // A página avisa ("mudou") que a caixa mudou depois do Pronto. Só vale o aviso da vigia desta aba e desta pendência.
+  const seen=watch[sender?.tab?.id]
+  if(message?.ponte==='mudou') return seen&&message.vez===seen.vez?moved(seen,message.motivo,message.tocou===true):undefined
   const aim=Object.values(aims).find(a=>a.tab===sender?.tab?.id)
   if(!aim||message?.pedido!==aim.token) return
   const live=!busy&&!!pending&&aim.entry===pending
@@ -493,11 +517,14 @@ chrome.runtime?.onMessage?.addListener((message,sender,reply)=>{
 })
 chrome.tabs.onRemoved.addListener(id=>{
   if(aims[id]) ended(aims[id],'conversa')
+  delete watch[id]
   check()
 })
 chrome.tabs.onUpdated.addListener((id,change)=>{
   // 0.2.5: a página que esperava o clique carregou de novo. O pedido acabou junto com ela.
   if(change.status==='loading'&&aims[id]) ended(aims[id],'pagina')
+  // A página carregou de novo com um texto conferido esperando o envio: ele saiu da tela.
+  if(change.status==='loading'&&watch[id]) moved(watch[id],'pagina',false)
   if(change.status==='complete'||change.url) check()
 })
 check()
