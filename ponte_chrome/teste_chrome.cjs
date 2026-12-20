@@ -9,7 +9,7 @@ const deps=path.resolve(process.argv[2]||'.'),shot=process.argv[3]
 const need=name=>require(require.resolve(name,{paths:[deps,...(process.env.NODE_PATH||'').split(path.delimiter).filter(Boolean)]}))
 const key=s=>s.normalize('NFC').replace(/[^\p{L}\p{N}]+/gu,'')
 const fromG='Ronan, minha sugestão para a pescaria:\n\n1. Pescar 300 peixes no lago.\n2. Cozinhar 30 de cada vez.\n\nO que você acha?'
-const fromR='Guilherme, topo com um ajuste: cozinhar 30 e guardar o resto no banco.\n\nFechado assim?'
+const fromR='Guilherme, topo com um ajuste: cozinhar 30 e guardar 1.000 no banco. O saldo ficou em -3,00 de ouro.\n\nFechado assim?'
 const fromJ='Pergunta igual para os dois: qual peixe rende mais ouro no leilão?'
 
 async function main(){
@@ -32,7 +32,7 @@ async function main(){
     need('esbuild').buildSync({entryPoints:[path.join(work,'entrada.js')],bundle:true,outfile:path.join(work,'pacote.js'),logLevel:'error'})
     const bundle=fs.readFileSync(path.join(work,'pacote.js'),'utf8').replace(/<\/script/g,'<\\/script')
     const fake=kind=>({contentType:'text/html; charset=utf-8',body:`<!doctype html><meta charset="utf-8"><title>${kind}</title><body style="margin:20px">
-      <div style="height:200px">conversa de mentira</div><div id="host" style="width:600px;min-height:40px;border:1px solid"></div>
+      <div style="height:200px">conversa de mentira</div><div id="host" style="width:600px;min-height:40px;border:1px solid"></div><textarea id="notas" style="width:600px;height:60px"></textarea>
       <script>${bundle}</script><script>
       const host=document.getElementById('host')
       if('${kind}'==='claude') window.inside=window.tiptap(host)
@@ -74,6 +74,7 @@ async function main(){
     assert.equal(await claude.evaluate('document.visibilityState'),'visible')
     assert.equal(await logged(),0)
     assert.equal(await panel.isDisabled('#g2r'),true)
+    assert.equal(await claude.evaluate('!!document.getElementById("ponte-moldura")'),true)
     if(shot){await panel.bringToFront();await panel.screenshot({path:shot.replace(/\.png$/,'-espera.png'),fullPage:true})}
     console.log('ok Guilherme → Ronan, ainda sem registro:',await status())
     await send(claude)
@@ -123,6 +124,8 @@ async function main(){
     assert.equal(await logged(),3)
     console.log('ok a espera sobreviveu a recarregar, ENVIEI NOS DOIS:',await status())
 
+    // As caixas de notas das páginas de mentira ficam depois da caixa de mensagem e nunca podem ser preenchidas.
+    for(const page of [gpt,claude]) assert.equal(await page.evaluate('document.getElementById("notas").value'),'')
     const {log}=await panel.evaluate(()=>chrome.storage.local.get('log'))
     assert.deepEqual(log.map(m=>[m.de,m.para,m.painel]),[['guilherme','ronan',false],['ronan','guilherme',false],['gustavo','os dois',false]])
     assert.equal(log[0].texto,fromG)

@@ -27,23 +27,28 @@ async function localRoom(origin, expected, text) {
   return res.ok && (await res.json()).ok ? role : null
 }
 
-// 0.2. Executada na aba de chat vinculada, somente quando Gustavo clica num botão de repasse.
+// Executada na aba de chat vinculada, somente quando Gustavo clica num botão de repasse.
 // Põe o texto na caixa de mensagem. Não lê a conversa, não clica em Enviar e não aperta Enter.
-// Devolve ok (a caixa ficou com o texto inteiro, e só ele), changed (a caixa mudou) e how (o caminho usado).
-async function chatWrite(text) {
+// Devolve ok (a caixa ficou com o texto inteiro, e só ele), changed (a caixa mudou) e how (o caminho usado ou o motivo da recusa).
+async function chatWrite(text, kind) {
+  // 0.2.3: só escreve na caixa de mensagem conhecida de cada site, e só se houver exatamente uma à vista.
+  // Qualquer outra caixa da página (notas, busca, editor de documento) fica de fora. Na dúvida, não escreve.
+  const where={gpt:'#prompt-textarea',claude:'.ProseMirror[contenteditable="true"]'}[kind]
+  if(!where) return {ok:false,changed:false,how:'sem caixa'}
   const shown=e=>{const r=e.getBoundingClientRect();return r.width>120&&r.height>8&&getComputedStyle(e).visibility!=='hidden'}
-  const boxes=[...document.querySelectorAll('#prompt-textarea,[contenteditable="true"],[contenteditable="plaintext-only"],textarea')]
-    .filter(e=>shown(e)&&!e.readOnly&&!e.disabled)
-  const box=boxes.find(e=>e.id==='prompt-textarea')||boxes.filter(e=>e.classList.contains('ProseMirror')).pop()||boxes.pop()
-  if(!box) return {ok:false,changed:false,how:'sem caixa'}
+  const boxes=[...document.querySelectorAll(where)].filter(e=>shown(e)&&!e.readOnly&&!e.disabled&&(e.matches('textarea')||e.isContentEditable))
+  if(boxes.length!==1) return {ok:false,changed:false,how:boxes.length?'mais de uma caixa':'sem caixa'}
+  const box=boxes[0]
   const plain=box.matches('textarea')
   const raw=()=>(plain?box.value:box.innerText)||''
+  const exact=s=>s.normalize('NFC').replace(/[\s\u200b\ufeff]+/g,'')
   // 0.2.2: a caixa tem de estar vazia. Um texto que já estava lá não é misturado com a mensagem nova.
-  if(raw().replace(/[\s\u200b\ufeff]+/g,'')) return {ok:false,changed:false,how:'ocupada'}
-  // Confere letras e números, para "300" e "30" não passarem por iguais. Espaços e marcas de formatação podem mudar.
-  const key=s=>s.normalize('NFC').replace(/[^\p{L}\p{N}]+/gu,'')
+  if(exact(raw())) return {ok:false,changed:false,how:'ocupada'}
+  // 0.2.3: a conferência compara caractere por caractere, sem contar espaços. Sinal, vírgula e ponto de número têm de bater.
+  // A única folga é para marcas de negrito, itálico, riscado e código em par, que um editor pode transformar em formatação.
+  const soft=s=>exact(s.normalize('NFC').replace(/(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1/g,'$2').replace(/(\*|_|`)(?=\S)(.+?)(?<=\S)\1/g,'$2'))
   const pause=ms=>new Promise(done=>setTimeout(done,ms))
-  const settle=async()=>{for(let i=0;i<16&&!key(raw());i++) await pause(50)}
+  const settle=async()=>{for(let i=0;i<16&&!exact(raw());i++) await pause(50)}
   let how
   box.focus()
   if(plain){
@@ -63,12 +68,24 @@ async function chatWrite(text) {
     how='colar'
     await settle()
     // Só digita se nenhum editor aceitou a colagem. Evita texto em dobro.
-    if(!key(raw()) && !paste.defaultPrevented){
+    if(!exact(raw()) && !paste.defaultPrevented){
       document.execCommand('insertText',false,text)
       how='digitar'
     }
   }
   await settle()
-  const after=key(raw())
-  return {ok:after===key(text),changed:after!=='',how}
+  const got=raw()
+  const changed=exact(got)!==''
+  const ok=exact(got)===exact(text)||soft(got)===soft(text)
+  if(changed){
+    // Moldura por 5 segundos em volta da caixa que recebeu o texto: verde se conferiu, laranja se não.
+    const r=box.getBoundingClientRect(),frame=document.createElement('div')
+    document.getElementById('ponte-moldura')?.remove()
+    frame.id='ponte-moldura'
+    frame.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;border-radius:12px;border:5px solid '+(ok?'#7ff0c0':'#ffb84d')+
+      ';left:'+(r.left-6)+'px;top:'+(r.top-6)+'px;width:'+(r.width+12)+'px;height:'+(r.height+12)+'px'
+    document.body.append(frame)
+    setTimeout(()=>frame.remove(),5000)
+  }
+  return {ok,changed,how}
 }

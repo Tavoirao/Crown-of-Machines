@@ -14,6 +14,9 @@ const flat=text=>text.replace(/\s+/g,' ').trim()
 const within=(promise,ms)=>Promise.race([promise,new Promise((_,fail)=>setTimeout(fail,ms))])
 // 0.2.2. A caixa de colar à mão só vale enquanto está à vista. Ao esconder, o texto dela é apagado.
 const closePaste=()=>{$('paste').value='';show('paste',false)}
+// 0.2.3. Marca das abas vinculadas na hora da entrega, para comparar na hora do ENVIEI.
+const mark=(links,keys)=>keys.every(key=>links[key])
+  ?keys.map(key=>[links[key].id,links[key].origin,links[key].path,links[key].doc||''].join(' ')).join(' | '):null
 
 function update(){
   $('g2r').disabled=$('r2g').disabled=busy||!ready||!!pending
@@ -103,7 +106,7 @@ function transcript(log){
   const two=n=>String(n).padStart(2,'0')
   const stamp=t=>{const d=new Date(t);return two(d.getDate())+'/'+two(d.getMonth()+1)+'/'+d.getFullYear()+' '+two(d.getHours())+':'+two(d.getMinutes())+':'+two(d.getSeconds())}
   const names={guilherme:'GUILHERME (ChatGPT)',ronan:'RONAN (Claude)',gustavo:'GUSTAVO','os dois':'OS DOIS'}
-  const head='CROWN OF MACHINES · PONTE 0.2.2 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
+  const head='CROWN OF MACHINES · PONTE 0.2.3 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
     '\nCada entrada é um texto que a Ponte entregou ao chat de destino e que Gustavo confirmou ter enviado, com o botão ENVIEI.'+
     '\nA Ponte não confere o envio: vale a confirmação dele. A hora é a da confirmação.'
   const body=log.map(m=>'['+stamp(m.t)+'] '+names[m.de]+' → '+names[m.para]+(m.painel?' · também no diário do painel':'')+'\n\n'+m.texto)
@@ -143,7 +146,7 @@ async function deliver(links,target,text){
   if(!$('fill').checked) return 'fora'
   for(const world of ['ISOLATED','MAIN']){
     let result
-    try{[{result}]=await chrome.scripting.executeScript({target:{tabId:dest.id},world,func:chatWrite,args:[text]})}catch{break}
+    try{[{result}]=await chrome.scripting.executeScript({target:{tabId:dest.id},world,func:chatWrite,args:[text,target]})}catch{break}
     if(result?.ok) return 'caixa'
     if(result?.changed) return 'incerta'
     if(result?.how==='ocupada') return 'ocupada'
@@ -152,7 +155,7 @@ async function deliver(links,target,text){
 }
 const said={
   caixa:name=>'Pronto. O texto está na caixa do '+name+'. Confira e envie.',
-  incerta:name=>'Coloquei na caixa do '+name+', mas não consegui conferir se entrou inteiro. Olhe antes de enviar.',
+  incerta:name=>'Coloquei na caixa do '+name+', mas não consegui conferir: o que ficou lá não bate com o texto copiado. Olhe antes de enviar. Se estiver errado, apague lá e clique em NÃO ENVIEI.',
   copiada:name=>'Está copiado. Clique na caixa do '+name+', Ctrl + V e Enter.',
   manual:name=>'Copie o texto de baixo com Ctrl + C e cole no chat do '+name+'.',
   ocupada:name=>'A caixa do '+name+' já tem um texto. Não misturei. Apague o que está lá e clique em “Repetir a entrega”.',
@@ -198,7 +201,7 @@ async function relay(author){
     doubt=''
     closePaste()
     show('other',false);pair=null
-    await hold({de:author,para:me.to,texto:text})
+    await hold({de:author,para:me.to,texto:text,chats:mark(links,['gpt','claude']),rooms:panel?mark(links,['guilherme','ronan']):null})
     await finish(links,you.tab,'[Ponte · '+me.long+' para '+you.long+' · repassado pelo Gustavo]\n\n'+text,you.short)
   }catch(error){
     note('Deu erro e parei: '+(error?.message||'sem detalhe')+'.')
@@ -225,13 +228,17 @@ $('yes').onclick=async()=>{
     const entry=pending
     let inPanel=false,extra=''
     await check()
-    if(panel&&who[entry.de]){
+    const links=await chrome.storage.session.get(null)
+    // 0.2.3. Só vai ao diário do painel se as salas forem as mesmas da hora da entrega. Mensagem antiga não entra em diário novo.
+    const sameRooms=panel&&!!entry.rooms&&entry.rooms===mark(links,['guilherme','ronan'])
+    if(who[entry.de]&&sameRooms){
       let sent=0,total=0
-      try{({sent,total}=await toPanel(await chrome.storage.session.get(null),entry.de,entry.texto))}catch{}
+      try{({sent,total}=await toPanel(links,entry.de,entry.texto))}catch{}
       inPanel=total>0&&sent===total
       if(!inPanel) extra=sent?' O painel guardou só '+sent+' de '+total+' partes.':' O painel não confirmou, então ela ficou só na Ponte.'
-    }
-    await record({...entry,painel:inPanel})
+    }else if(who[entry.de]&&(panel||entry.rooms)) extra=' As salas do painel não são as mesmas da hora da entrega, então ela ficou só na Ponte.'
+    if(entry.chats&&entry.chats!==mark(links,['gpt','claude'])) extra+=' Aviso: as conversas vinculadas mudaram depois da entrega.'
+    await record({de:entry.de,para:entry.para,texto:entry.texto,painel:inPanel})
     last=flat(entry.texto)
     await release()
     if(who[entry.de]){
@@ -264,7 +271,7 @@ $('both').onclick=async()=>{
     if(!links) return note(UNBOUND)
     if(PRIVATE.test(text)) return note('Esse texto tem um link privado do painel. Não vou passar.')
     const out='[Ponte · Gustavo para os dois · mesmo texto nos dois chats]\n\n'+text
-    await hold({de:'gustavo',para:'os dois',texto:text})
+    await hold({de:'gustavo',para:'os dois',texto:text,chats:mark(links,['gpt','claude']),rooms:null})
     const r=await deliver(links,'claude',out),g=await deliver(links,'gpt',out)
     $('mine').value=''
     const loose=[g,r].some(state=>state==='fora'||state==='perdida'||state==='ocupada')
@@ -344,6 +351,7 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   }
   check()
   if(pending&&moved) note('As conversas vinculadas mudaram e ainda há uma mensagem à espera. Diga se ela foi enviada: ENVIEI ou NÃO ENVIEI.')
+  else if(pending&&pending.rooms&&(changes.guilherme||changes.ronan)) note('As salas do painel mudaram e ainda há uma mensagem à espera. Ela não vai entrar no diário novo. Diga se foi enviada: ENVIEI ou NÃO ENVIEI.')
   else if(changes.notice) note(changes.notice.newValue||'')
 })
 chrome.tabs.onRemoved.addListener(()=>check())

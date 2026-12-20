@@ -1,10 +1,10 @@
-// Simula a interface da Ponte 0.2.2. Não abre o Chrome nem os chats.
+// Simula a interface da Ponte 0.2.3. Não abre o Chrome nem os chats.
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict')
 const session={},local={},tabs={},events={addListener(){}}
 let changed=()=>{},blocked=false
-function bind(key,href){
+function bind(key,href,doc='doc'){
   const u=new URL(href)
-  session[key]={windowId:1,id:key,path:u.pathname,origin:u.origin,doc:u.hash?'doc':null}
+  session[key]={windowId:1,id:key,path:u.pathname,origin:u.origin,doc:u.hash?doc:null}
   tabs[key]={windowId:1,url:href}
 }
 bind('gpt','https://chatgpt.com/c/1');bind('claude','https://claude.ai/chat/2')
@@ -19,6 +19,7 @@ const chrome={
   scripting:{executeScript:async({target,func,args,world})=>{
     if(func.name==='localRoom'){posts.push(args[2]);return [{result:room?args[1]:null}]}
     assert.equal(func.name,'chatWrite')
+    assert.equal(args[1],target.tabId)
     writes.push({tab:target.tabId,world,text:args[0]})
     return [{result:fits(world)}]}}}
 const navigator={clipboard:{readText:async()=>{if(blocked) throw Error('sem permissão');return clip},writeText:async text=>{clip=text}}}
@@ -190,15 +191,44 @@ async function test(){
   await el('again').onclick()
   assert.equal(writes.length,seen)
   await el('no').onclick()
-  // 19. A conversa baixada traz hora, autor e destino de cada mensagem.
+  // 19. Salas do painel trocadas com uma mensagem à espera: a mensagem antiga não entra no diário novo.
+  bind('guilherme','http://localhost:8765/#sala/'+'x'.repeat(27));bind('ronan','http://localhost:8765/#sala/'+'y'.repeat(27))
+  await ctx.check()
+  clip='Mensagem entregue com as salas antigas ainda vinculadas.'
+  await el('g2r').onclick()
+  bind('guilherme','http://localhost:8765/#sala/'+'v'.repeat(27),'doc2');bind('ronan','http://localhost:8765/#sala/'+'w'.repeat(27),'doc3')
+  await ctx.check()
+  changed({guilherme:{newValue:{}},ronan:{newValue:{}}},'session');await tick()
+  assert.match(status(),/salas do painel mudaram/)
+  seen=posts.length;size=log().length
+  await el('yes').onclick()
+  assert.equal(posts.length,seen);assert.equal(log().length,size+1);assert.equal(log().at(-1).painel,false)
+  assert.match(status(),/salas do painel não são as mesmas/)
+  assert.deepEqual(Object.keys(log().at(-1)).sort(),['de','painel','para','t','texto'])
+  // 20. Painel ligado só depois da entrega: também não recebe a mensagem que já estava à espera.
+  await el('reset').onclick()
+  bind('gpt','https://chatgpt.com/c/9');bind('claude','https://claude.ai/chat/9')
+  await ctx.check()
+  clip='Mensagem entregue sem painel e confirmada depois de ligar o painel.'
+  await el('r2g').onclick()
+  bind('guilherme','http://localhost:8765/#sala/'+'x'.repeat(27),'doc4');bind('ronan','http://localhost:8765/#sala/'+'y'.repeat(27),'doc5')
+  await ctx.check()
+  seen=posts.length
+  await el('yes').onclick()
+  assert.equal(posts.length,seen);assert.equal(log().at(-1).painel,false)
+  // Com as mesmas salas da entrega até o ENVIEI, o diário recebe normalmente.
+  clip='Mensagem entregue e confirmada com as mesmas salas.'
+  await el('g2r').onclick();await el('yes').onclick()
+  assert.equal(posts.length,seen+1);assert.equal(log().at(-1).painel,true)
+  // 21. A conversa baixada traz hora, autor e destino de cada mensagem.
   const text=ctx.transcript(log())
   assert.match(text,/GUILHERME \(ChatGPT\) → RONAN \(Claude\)/);assert.match(text,/GUSTAVO → OS DOIS/);assert.match(text,/também no diário do painel/)
-  // 20. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
+  // 22. Se a aba do destino mudar de conversa, a Ponte para e pede para vincular de novo.
   tabs.claude.url='https://claude.ai/chat/3'
   seen=writes.length
   clip='Sétima resposta, que não deve sair porque a aba mudou.'
   await el('g2r').onclick()
   assert.equal(writes.length,seen);assert.match(status(),/Falta vincular/);assert.ok(!shown('yes'))
-  console.log('OK: 20 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
+  console.log('OK: 22 situações. '+log().length+' mensagens no registro, '+posts.length+' partes no painel, '+writes.length+' escritas em caixa.')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})
