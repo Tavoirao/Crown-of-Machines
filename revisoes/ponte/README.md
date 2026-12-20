@@ -1,5 +1,9 @@
 # Revisões da Ponte para Chrome
 
+## [Ponte 0.2.12 · Revisão independente](0.2.12.md)
+
+Os quatro casos de fim do acompanhamento passaram. O [teste com duas caixas](testes/0.2.12/teste-aba-vinculo.cjs) mostrou que o painel ainda orienta enviar quando o Chrome descarta uma aba. Ao vincular outra conversa em uma nova aba, a Ponte perde os avisos por destino. A revisão inclui uma [medição após cinco minutos em segundo plano](testes/0.2.12/teste-aba-longa.cjs).
+
 ## [Ponte 0.2.11 · Revisão independente](0.2.11.md)
 
 O teste de reabertura passou nos três cenários. As duas decisões encerraram o acompanhamento. No [teste novo](testes/0.2.11/teste-fim-vigia.cjs), o painel mostrou sucesso após fechamento da aba ou fim do prazo. Ao trocar de conversa sem recarregar, indicou que o texto tinha saído da caixa, embora ele continuasse visível. A próxima versão deve identificar o destino que deixou de ser acompanhado.
