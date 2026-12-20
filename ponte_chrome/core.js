@@ -30,7 +30,10 @@ async function localRoom(origin, expected, text) {
 // Executada na aba de chat vinculada, somente quando Gustavo clica num botão de repasse.
 // Põe o texto na caixa de mensagem. Não lê a conversa, não clica em Enviar e não aperta Enter.
 // Devolve ok (a caixa ficou com o texto inteiro, e só ele), changed (a caixa mudou) e how (o caminho usado ou o motivo da recusa).
-async function chatWrite(text, kind) {
+async function chatWrite(text, kind, origin, path) {
+  const same=()=>!origin||(location.origin===origin&&location.pathname===path)
+  const lost={ok:false,changed:false,how:'perdida'}
+  if(!same()) return lost
   // 0.2.3: só escreve na caixa de mensagem conhecida de cada site, e só se houver exatamente uma à vista.
   // Qualquer outra caixa da página (notas, busca, editor de documento) fica de fora. Na dúvida, não escreve.
   const where={gpt:'#prompt-textarea',claude:'.ProseMirror[contenteditable="true"]'}[kind]
@@ -39,18 +42,24 @@ async function chatWrite(text, kind) {
   const boxes=[...document.querySelectorAll(where)].filter(e=>shown(e)&&!e.readOnly&&!e.disabled&&(e.matches('textarea')||e.isContentEditable))
   if(boxes.length!==1) return {ok:false,changed:false,how:boxes.length?'mais de uma caixa':'sem caixa'}
   const box=boxes[0]
+  if(kind==='claude'){
+    const region=box.closest('[aria-label],[data-testid],aside,dialog,[role="dialog"]')
+    const description=[box.getAttribute('aria-label'),box.getAttribute('data-testid'),region?.getAttribute('aria-label'),region?.getAttribute('data-testid')].join(' ')
+    if(/\b(notes?|notas?|bloco|search|busca|documento|document|artifact|artefato)\b/i.test(description)||box.closest('aside,dialog,[role="dialog"]'))return {ok:false,changed:false,how:'sem caixa'}
+  }
   const plain=box.matches('textarea')
   const raw=()=>(plain?box.value:box.innerText)||''
-  const exact=s=>s.normalize('NFC').replace(/[\s\u200b\ufeff]+/g,'')
+  const exact=s=>s.normalize('NFC').replace(/[\u200b\ufeff]+/g,'').replace(/\u00a0/g,' ').replace(/\r\n?/g,'\n').replace(/[ \t]+\n/g,'\n').replace(/\n+/g,'\n').trim()
   // 0.2.2: a caixa tem de estar vazia. Um texto que já estava lá não é misturado com a mensagem nova.
   if(exact(raw())) return {ok:false,changed:false,how:'ocupada'}
-  // 0.2.3: a conferência compara caractere por caractere, sem contar espaços. Sinal, vírgula e ponto de número têm de bater.
+  // Mantém os espaços entre palavras e normaliza finais de linha e parágrafos duplicados pelo editor.
   // A única folga é para marcas de negrito, itálico, riscado e código em par, que um editor pode transformar em formatação.
   const soft=s=>exact(s.normalize('NFC').replace(/(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1/g,'$2').replace(/(\*|_|`)(?=\S)(.+?)(?<=\S)\1/g,'$2'))
   const pause=ms=>new Promise(done=>setTimeout(done,ms))
   const settle=async()=>{for(let i=0;i<16&&!exact(raw());i++) await pause(50)}
   let how
   box.focus()
+  if(!same()) return lost
   if(plain){
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(box,text)
     box.dispatchEvent(new Event('input',{bubbles:true}))
@@ -61,6 +70,8 @@ async function chatWrite(text, kind) {
     const selection=getSelection()
     selection.removeAllRanges();selection.addRange(range)
     await pause(40)
+    if(!same()||!box.isConnected||!box.contains(document.activeElement))return lost
+    if(exact(raw()))return {ok:false,changed:false,how:'ocupada'}
     const data=new DataTransfer()
     data.setData('text/plain',text)
     const paste=new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true})
@@ -69,6 +80,7 @@ async function chatWrite(text, kind) {
     await settle()
     // Só digita se nenhum editor aceitou a colagem. Evita texto em dobro.
     if(!exact(raw()) && !paste.defaultPrevented){
+      if(!same()||!box.isConnected||!box.contains(document.activeElement))return lost
       document.execCommand('insertText',false,text)
       how='digitar'
     }

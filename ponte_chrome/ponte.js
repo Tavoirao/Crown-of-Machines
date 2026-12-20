@@ -77,8 +77,9 @@ function slices(text){
     let cut=rest.lastIndexOf('\n',3900)
     if(cut<2000) cut=rest.lastIndexOf(' ',3900)
     if(cut<2000) cut=3900
-    out.push(rest.slice(0,cut).trimEnd())
-    rest=rest.slice(cut).trimStart()
+    if(/[\uD800-\uDBFF]/.test(rest[cut-1])) cut--
+    out.push(rest.slice(0,cut))
+    rest=rest.slice(cut)
   }
   if(rest) out.push(rest)
   return out.map((part,i)=>'[parte '+(i+1)+' de '+out.length+']\n'+part)
@@ -96,9 +97,13 @@ async function toPanel(links,author,text){
 }
 
 // Registro da própria Ponte, guardado neste Chrome. Serve sem o painel e pode ser baixado.
+// Reservar uma só tentativa de publicação antes de chamar o painel.
+// Uma nova tentativa após falha local retoma o registro sem repetir um POST.
 async function record(entry){
   const {log=[]}=await chrome.storage.local.get('log')
-  log.push({t:Date.now(),...entry})
+  const t=pending.confirmado
+  if(!log.some(m=>m.t===t&&m.de===entry.de&&m.para===entry.para&&m.texto===entry.texto))
+    log.push({t,...entry})
   await chrome.storage.local.set({log})
   count(log.length)
 }
@@ -106,8 +111,8 @@ function transcript(log){
   const two=n=>String(n).padStart(2,'0')
   const stamp=t=>{const d=new Date(t);return two(d.getDate())+'/'+two(d.getMonth()+1)+'/'+d.getFullYear()+' '+two(d.getHours())+':'+two(d.getMinutes())+':'+two(d.getSeconds())}
   const names={guilherme:'GUILHERME (ChatGPT)',ronan:'RONAN (Claude)',gustavo:'GUSTAVO','os dois':'OS DOIS'}
-  const head='CROWN OF MACHINES · PONTE 0.2.3 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
-    '\nCada entrada é um texto que a Ponte entregou ao chat de destino e que Gustavo confirmou ter enviado, com o botão ENVIEI.'+
+  const head='CROWN OF MACHINES · PONTE 0.2.3.1 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
+    '\nCada entrada contém a cópia original confirmada no botão ENVIEI. Edições feitas no chat não entram nesta cópia.'+
     '\nA Ponte não confere o envio: vale a confirmação dele. A hora é a da confirmação.'
   const body=log.map(m=>'['+stamp(m.t)+'] '+names[m.de]+' → '+names[m.para]+(m.painel?' · também no diário do painel':'')+'\n\n'+m.texto)
   return [head,...body].join('\n\n==========\n\n')+'\n'
@@ -116,18 +121,18 @@ function transcript(log){
 // 0.2.1. O clique de repasse só entrega o texto ao chat. Nada vai ao registro nem ao diário do painel
 // até Gustavo dizer que enviou (ENVIEI) ou que desistiu (NÃO ENVIEI). A espera sobrevive a fechar o painel lateral.
 async function hold(entry){
-  pending=entry
   await chrome.storage.local.set({pending:entry})
+  pending=entry
   wait()
 }
 function wait(){
-  $('yes').textContent=pending.de==='gustavo'?'ENVIEI NOS DOIS. Registrar':'ENVIEI. Registrar'
-  show('yes',true);show('no',true)
+  $('yes').textContent=pending.confirmado?'Concluir registro local':pending.de==='gustavo'?'ENVIEI NOS DOIS. Registrar':'ENVIEI. Registrar'
+  show('yes',true);show('no',!pending.confirmado)
   update()
 }
 async function release(){
-  pending=redo=pair=null
   await chrome.storage.local.remove('pending')
+  pending=redo=pair=null
   for(const id of ['yes','no','again','other','manual']) show(id,false)
   $('manual').value=''
   closePaste()
@@ -137,16 +142,25 @@ async function release(){
 // Abre a aba de destino e, se a opção estiver ligada, põe o texto na caixa. Nunca envia.
 async function deliver(links,target,text){
   const dest=links[target]
+  const valid=async()=>{
+    try{
+      const [tab,win,current]=await Promise.all([chrome.tabs.get(dest.id),chrome.windows.getCurrent(),chrome.storage.session.get(null)])
+      const url=new URL(tab.url)
+      return !tab.pendingUrl&&tab.windowId===win.id&&win.id===dest.windowId&&url.origin===dest.origin&&url.pathname===dest.path&&identify(tab.url)===target&&mark(current,['gpt','claude'])===mark(links,['gpt','claude'])
+    }catch{return false}
+  }
   try{
-    const tab=await chrome.tabs.get(dest.id),win=await chrome.windows.getCurrent(),url=new URL(tab.url)
-    if(tab.pendingUrl||tab.windowId!==win.id||url.origin!==dest.origin||url.pathname!==dest.path||identify(tab.url)!==target) return 'perdida'
+    if(!await valid()) return 'perdida'
     // Abre antes de escrever: o Chrome freia os temporizadores de aba escondida.
     await chrome.tabs.update(dest.id,{active:true})
   }catch{return 'perdida'}
+  if(!await valid()) return 'perdida'
   if(!$('fill').checked) return 'fora'
   for(const world of ['ISOLATED','MAIN']){
     let result
-    try{[{result}]=await chrome.scripting.executeScript({target:{tabId:dest.id},world,func:chatWrite,args:[text,target]})}catch{break}
+    if(!await valid()) return 'perdida'
+    try{[{result}]=await chrome.scripting.executeScript({target:{tabId:dest.id},world,func:chatWrite,args:[text,target,dest.origin,dest.path]})}catch{return await valid()?'incerta':'perdida'}
+    if(result?.how==='perdida') return 'perdida'
     if(result?.ok) return 'caixa'
     if(result?.changed) return 'incerta'
     if(result?.how==='ocupada') return 'ocupada'
@@ -226,15 +240,26 @@ $('yes').onclick=async()=>{
   busy=true;update()
   try{
     const entry=pending
-    let inPanel=false,extra=''
+    let inPanel=entry.painel===true,extra=''
     await check()
     const links=await chrome.storage.session.get(null)
     // 0.2.3. Só vai ao diário do painel se as salas forem as mesmas da hora da entrega. Mensagem antiga não entra em diário novo.
     const sameRooms=panel&&!!entry.rooms&&entry.rooms===mark(links,['guilherme','ronan'])
-    if(who[entry.de]&&sameRooms){
+    const retomada=!!entry.confirmado
+    if(!retomada){
+      const salvo={...entry,confirmado:Date.now()}
+      await chrome.storage.local.set({pending:salvo})
+      pending=salvo
+      wait()
+    }
+    if(retomada){
+      extra=inPanel?'':' Registro retomado sem repetir o envio ao diário. Confira o diário se necessário.'
+    }else if(who[entry.de]&&sameRooms){
       let sent=0,total=0
       try{({sent,total}=await toPanel(links,entry.de,entry.texto))}catch{}
       inPanel=total>0&&sent===total
+      pending.painel=inPanel
+      if(inPanel)await chrome.storage.local.set({pending})
       if(!inPanel) extra=sent?' O painel guardou só '+sent+' de '+total+' partes.':' O painel não confirmou, então ela ficou só na Ponte.'
     }else if(who[entry.de]&&(panel||entry.rooms)) extra=' As salas do painel não são as mesmas da hora da entrega, então ela ficou só na Ponte.'
     if(entry.chats&&entry.chats!==mark(links,['gpt','claude'])) extra+=' Aviso: as conversas vinculadas mudaram depois da entrega.'
@@ -247,16 +272,20 @@ $('yes').onclick=async()=>{
     }
     note('Registrada'+(inPanel?' na Ponte e no diário do painel.':' na Ponte.')+extra)
   }catch(error){
-    note('Deu erro ao registrar: '+(error?.message||'sem detalhe')+'. A mensagem continua à espera.')
+    note('Falha ao registrar. '+(error?.message||'Sem detalhe')+'. A mensagem continua à espera.'+(pending?.confirmado?' Tente concluir o registro local. O diário não será acionado de novo.':''))
   }finally{busy=false;update()}
 }
 // NÃO ENVIEI: nada é registrado. A mensagem do Gustavo volta para a caixa dele, para corrigir.
 $('no').onclick=async()=>{
-  if(busy||!pending) return
+  if(busy||!pending||pending.confirmado) return
   const entry=pending
-  await release()
-  if(entry.de==='gustavo'&&!$('mine').value.trim()){$('mine').value=entry.texto;update()}
-  note('Descartada. Nada foi registrado. Se o texto ainda estiver na caixa do chat, apague lá.')
+  busy=true;update()
+  try{
+    await release()
+    if(entry.de==='gustavo'&&!$('mine').value.trim())$('mine').value=entry.texto
+    note('Descartada. Nada foi registrado. Se o texto ainda estiver na caixa do chat, apague lá.')
+  }catch{note('Falha ao descartar a cópia pendente. Tente novamente.')}
+  finally{busy=false;update()}
 }
 
 // A mesma mensagem do Gustavo nas duas caixas. Fica só no registro da Ponte: o painel não tem autor "juiz" na conversa.
@@ -274,14 +303,18 @@ $('both').onclick=async()=>{
     await hold({de:'gustavo',para:'os dois',texto:text,chats:mark(links,['gpt','claude']),rooms:null})
     const r=await deliver(links,'claude',out),g=await deliver(links,'gpt',out)
     $('mine').value=''
-    const loose=[g,r].some(state=>state==='fora'||state==='perdida'||state==='ocupada')
+    const loose=[g,r].some(state=>state==='fora'||state==='ocupada')
     const copied=loose&&await copyText(out)
     show('manual',loose&&!copied)
     if(loose&&!copied){$('manual').value=out;$('manual').select()}
     redo=null;show('again',false)
-    pair=true
+    pair=r!=='perdida'
     $('other').textContent='Ir para o chat do Ronan'
-    show('other',true)
+    show('other',pair)
+    if(g==='perdida'||r==='perdida'){
+      const report=(name,state)=>name+': '+(state==='perdida'?'a aba mudou ou fechou. Confira o destino e vincule a conversa novamente.':state==='fora'?'A caixa não foi preenchida. Confira as duas conversas.':state==='ocupada'?'Há um rascunho. Confira antes de prosseguir.':said[state](name))
+      return note(report('Guilherme',g)+' '+report('Ronan',r)+' Confirme somente quando as duas mensagens tiverem sido enviadas.')
+    }
     const tell=state=>state==='caixa'?'já está na caixa, é só enviar':state==='incerta'?'está na caixa, mas confira se entrou inteiro'
       :(state==='ocupada'?'a caixa já tinha um texto, então apague o que está lá e ':'')+(copied?'cole com Ctrl + V e Enter':'cole o texto de baixo')
     note('Guilherme: '+tell(g)+'. Ronan: '+tell(r)+'. Comece pelo Guilherme e depois clique em “Ir para o chat do Ronan”. Quando tiver enviado nos dois, clique em ENVIEI NOS DOIS.')
@@ -336,7 +369,7 @@ chrome.storage.local.get(['log','fill','pending']).then(({log=[],fill,pending:ke
   if(kept){
     pending=kept
     wait()
-    note('Ficou uma mensagem sem confirmar, de '+(who[kept.de]?.short||'Gustavo')+'. Você enviou? Clique em ENVIEI ou em NÃO ENVIEI.')
+    note(kept.confirmado?'Registro local incompleto. Confira o diário e conclua o registro sem repetir o envio.':'Ficou uma mensagem sem confirmar, de '+(who[kept.de]?.short||'Gustavo')+'. Você enviou? Clique em ENVIEI ou em NÃO ENVIEI.')
   }
 })
 // 0.2.2. Se as conversas vinculadas mudarem, nada que foi preparado para as antigas pode ser reaproveitado nas novas.
