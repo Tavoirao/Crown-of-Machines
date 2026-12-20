@@ -1,0 +1,143 @@
+// Carrega a Ponte num Chrome de teste e usa de ponta a ponta. NÃO abre os sites dos chats:
+// páginas de mentira respondem em https://chatgpt.com/c/... e https://claude.ai/chat/... por interceptação. O conteúdo delas vem deste arquivo, não dos sites.
+// Só neste teste a cópia da extensão ganha host_permissions, porque aqui ninguém clica no ícone para dar o activeTab.
+// O que este teste NÃO cobre: o clique de verdade no ícone, o painel lateral e as páginas reais dos dois chats.
+// Precisa, numa pasta à parte: npm i playwright esbuild @tiptap/core @tiptap/starter-kit @tiptap/pm prosemirror-schema-basic
+// Uso: CHROME=/caminho/do/chrome-for-testing node teste_chrome.cjs <pasta com node_modules> [foto.png]
+const path=require('node:path'),fs=require('node:fs'),assert=require('node:assert/strict')
+const deps=path.resolve(process.argv[2]||'.'),shot=process.argv[3]
+const need=name=>require(require.resolve(name,{paths:[deps,...(process.env.NODE_PATH||'').split(path.delimiter).filter(Boolean)]}))
+const key=s=>s.normalize('NFC').replace(/[^\p{L}\p{N}]+/gu,'')
+const fromG='Ronan, minha sugestão para a pescaria:\n\n1. Pescar 300 peixes no lago.\n2. Cozinhar 30 de cada vez.\n\nO que você acha?'
+const fromR='Guilherme, topo com um ajuste: cozinhar 30 e guardar o resto no banco.\n\nFechado assim?'
+const fromJ='Pergunta igual para os dois: qual peixe rende mais ouro no leilão?'
+
+async function main(){
+  const work=fs.mkdtempSync(path.join(deps,'chrome-')),ext=path.join(work,'ponte')
+  let context
+  try{
+    fs.mkdirSync(ext)
+    for(const file of ['manifest.json','worker.js','core.js','ponte.html','ponte.js']) fs.copyFileSync(path.join(__dirname,file),path.join(ext,file))
+    const manifest=JSON.parse(fs.readFileSync(path.join(ext,'manifest.json'),'utf8'))
+    manifest.host_permissions=['https://chatgpt.com/*','https://claude.ai/*']
+    fs.writeFileSync(path.join(ext,'manifest.json'),JSON.stringify(manifest))
+    fs.writeFileSync(path.join(work,'entrada.js'),`
+      import {Editor} from '@tiptap/core'
+      import StarterKit from '@tiptap/starter-kit'
+      import {EditorState} from '@tiptap/pm/state'
+      import {EditorView} from '@tiptap/pm/view'
+      import {schema} from 'prosemirror-schema-basic'
+      window.tiptap=el=>{const e=new Editor({element:el,extensions:[StarterKit]});const read=()=>e.getText({blockSeparator:'\\n'});read.clear=()=>e.commands.clearContent();return read}
+      window.pm=el=>{const v=new EditorView({mount:el},{state:EditorState.create({schema})});const read=()=>v.state.doc.textBetween(0,v.state.doc.content.size,'\\n');read.clear=()=>v.dispatch(v.state.tr.delete(0,v.state.doc.content.size));return read}`)
+    need('esbuild').buildSync({entryPoints:[path.join(work,'entrada.js')],bundle:true,outfile:path.join(work,'pacote.js'),logLevel:'error'})
+    const bundle=fs.readFileSync(path.join(work,'pacote.js'),'utf8').replace(/<\/script/g,'<\\/script')
+    const fake=kind=>({contentType:'text/html; charset=utf-8',body:`<!doctype html><meta charset="utf-8"><title>${kind}</title><body style="margin:20px">
+      <div style="height:200px">conversa de mentira</div><div id="host" style="width:600px;min-height:40px;border:1px solid"></div>
+      <script>${bundle}</script><script>
+      const host=document.getElementById('host')
+      if('${kind}'==='claude') window.inside=window.tiptap(host)
+      else{const box=document.createElement('div');box.id='prompt-textarea';box.style.minHeight='40px';host.append(box);window.inside=window.pm(box)}
+      </script>`})
+    const {chromium}=need('playwright')
+    context=await chromium.launchPersistentContext(path.join(work,'perfil'),{executablePath:process.env.CHROME,headless:true,acceptDownloads:true,
+      args:['--no-sandbox','--disable-extensions-except='+ext,'--load-extension='+ext]})
+    await context.route('https://chatgpt.com/**',route=>route.fulfill(fake('gpt')))
+    await context.route('https://claude.ai/**',route=>route.fulfill(fake('claude')))
+    const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:15000})
+    const id=worker.url().split('/')[2]
+    const gpt=await context.newPage();await gpt.goto('https://chatgpt.com/c/abc-123')
+    const claude=await context.newPage();await claude.goto('https://claude.ai/chat/def-456')
+    // No lugar do clique no ícone: chama o mesmo bind() do worker para cada aba.
+    for(const page of [gpt,claude]) await worker.evaluate(async url=>{const [tab]=await chrome.tabs.query({url});await bind(tab)},page.url())
+    const panel=await context.newPage()
+    const errors=[]
+    panel.on('pageerror',error=>errors.push(String(error)))
+    await panel.setViewportSize({width:400,height:900})
+    await panel.goto('chrome-extension://'+id+'/ponte.html')
+    await panel.waitForSelector('#g2r:not([disabled])',{timeout:8000})
+    const status=()=>panel.textContent('#status')
+    const press=async(button,pattern)=>{
+      await panel.bringToFront()
+      await panel.click(button)
+      await panel.waitForFunction(source=>new RegExp(source).test(document.getElementById('status').textContent),pattern.source,{timeout:8000})
+    }
+    const copy=async text=>{await panel.bringToFront();await panel.evaluate(value=>navigator.clipboard.writeText(value),text)}
+
+    const logged=async()=>((await panel.evaluate(()=>chrome.storage.local.get('log'))).log||[]).length
+    const send=page=>page.evaluate('window.inside.clear()')   // faz de conta que Gustavo enviou: a caixa esvazia
+    const toR='[Ponte · Guilherme (ChatGPT) para Ronan (Claude) · repassado pelo Gustavo]'
+    const toG='[Ponte · Ronan (Claude) para Guilherme (ChatGPT) · repassado pelo Gustavo]'
+    await copy(fromG)
+    await press('#g2r',/caixa do Ronan.*ENVIEI/)
+    assert.equal(key(await claude.evaluate('window.inside()')),key(toR+fromG))
+    assert.equal(await gpt.evaluate('window.inside()'),'')
+    assert.equal(await claude.evaluate('document.visibilityState'),'visible')
+    assert.equal(await logged(),0)
+    assert.equal(await panel.isDisabled('#g2r'),true)
+    if(shot){await panel.bringToFront();await panel.screenshot({path:shot.replace(/\.png$/,'-espera.png'),fullPage:true})}
+    console.log('ok Guilherme → Ronan, ainda sem registro:',await status())
+    await send(claude)
+    await press('#yes',/Registrada na Ponte/)
+    assert.equal(await logged(),1)
+    console.log('ok ENVIEI:',await status())
+
+    await press('#g2r',/já foi passado/)
+    console.log('ok repetição recusada:',await status())
+
+    const wrong='Texto errado, com 300 no meio, que o Gustavo vai desistir de enviar.'
+    await copy(wrong)
+    await press('#r2g',/caixa do Guilherme.*ENVIEI/)
+    await press('#no',/Descartada/)
+    assert.equal(await logged(),1)
+    console.log('ok NÃO ENVIEI:',await status())
+
+    // O texto descartado ficou na caixa do ChatGPT. A resposta nova não pode ser misturada com ele.
+    await copy(fromR)
+    await press('#r2g',/já tem um texto/)
+    assert.equal(key(await gpt.evaluate('window.inside()')),key(toG+wrong))
+    console.log('ok caixa ocupada, nada misturado:',await status())
+    await send(gpt)
+    await press('#again',/caixa do Guilherme.*ENVIEI/)
+    assert.equal(key(await gpt.evaluate('window.inside()')),key(toG+fromR))
+    await send(gpt)
+    await press('#yes',/Registrada na Ponte/)
+    assert.equal(await logged(),2)
+    console.log('ok Ronan → Guilherme depois de esvaziar a caixa:',await status())
+
+    await panel.bringToFront()
+    await panel.fill('#mine',fromJ)
+    await press('#both',/Comece pelo Guilherme/)
+    const head='[Ponte · Gustavo para os dois · mesmo texto nos dois chats]'
+    assert.equal(key(await gpt.evaluate('window.inside()')),key(head+fromJ))
+    assert.equal(key(await claude.evaluate('window.inside()')),key(head+fromJ))
+    assert.equal(await gpt.evaluate('document.visibilityState'),'visible')
+    console.log('ok Gustavo → os dois:',await status())
+    await press('#other',/chat do Ronan/)
+    assert.equal(await claude.evaluate('document.visibilityState'),'visible')
+    assert.equal(await logged(),2)
+    // Fechar e abrir a Ponte no meio: a mensagem continua esperando o ENVIEI.
+    await panel.reload()
+    await panel.waitForSelector('#yes',{state:'visible',timeout:8000})
+    assert.match(await status(),/sem confirmar, de Gustavo/)
+    await press('#yes',/Registrada na Ponte/)
+    assert.equal(await logged(),3)
+    console.log('ok a espera sobreviveu a recarregar, ENVIEI NOS DOIS:',await status())
+
+    const {log}=await panel.evaluate(()=>chrome.storage.local.get('log'))
+    assert.deepEqual(log.map(m=>[m.de,m.para,m.painel]),[['guilherme','ronan',false],['ronan','guilherme',false],['gustavo','os dois',false]])
+    assert.equal(log[0].texto,fromG)
+    await panel.bringToFront()
+    const [download]=await Promise.all([panel.waitForEvent('download',{timeout:8000}),panel.click('#save')])
+    const saved=fs.readFileSync(await download.path(),'utf8')
+    assert.match(download.suggestedFilename(),/^Crown-Ponte-conversa-\d{4}-\d\d-\d\d\.txt$/)
+    for(const piece of ['GUILHERME (ChatGPT) → RONAN (Claude)','RONAN (Claude) → GUILHERME (ChatGPT)','GUSTAVO → OS DOIS',fromR]) assert.ok(saved.includes(piece),piece)
+    console.log('ok registro e arquivo baixado:',download.suggestedFilename(),saved.length,'caracteres')
+    assert.deepEqual(errors,[])
+    if(shot) await panel.screenshot({path:shot,fullPage:true})
+    console.log('OK: Ponte carregada no Chrome de teste, três repasses, registro e arquivo.')
+  }finally{
+    if(context) await context.close()
+    fs.rmSync(work,{recursive:true,force:true})
+  }
+}
+main().catch(error=>{console.error(error);process.exitCode=1})

@@ -5,6 +5,11 @@ const ctx=vm.createContext({URL,AbortSignal,fetch:(path,opts)=>fetch('http://127
 vm.runInContext(fs.readFileSync('core.js','utf8'),ctx)
 assert.equal(ctx.identify('https://chatgpt.com/c/123-456'),'gpt')
 assert.equal(ctx.identify('https://claude.ai/chat/456'),'claude')
+// 0.2: outra página de conversa do Claude, com id longo no fim. Páginas só de leitura ou de projeto ficam de fora.
+assert.equal(ctx.identify('https://claude.ai/code/session_0123456789abcdefghij'),'claude')
+for(const url of ['https://claude.ai/','https://claude.ai/new','https://claude.ai/share/0123456789abcdef0123456789abcdef',
+    'https://claude.ai/project/0123456789abcdef0123456789abcdef','https://claude.ai/settings/0123456789abcdef0123456789abcdef',
+    'https://claude.ai/public/artifacts/0123456789abcdef0123456789abcdef']) assert.equal(ctx.identify(url),undefined)
 for(const url of ['https://claude.ai.evil.test/chat/123','https://chatgpt.com/','https://chatgpt.com/share/123',
     'http://8.8.8.8:8765/#sala/'+keys.ronan,origin+'/#'+judge]) assert.equal(ctx.identify(url),undefined)
 async function test(){

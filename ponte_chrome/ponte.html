@@ -2,30 +2,56 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Crown • Ponte</title>
 <style>
-*{box-sizing:border-box}body{margin:0;padding:19px;background:#09171a;color:#f2ead6;font:15px/1.45 system-ui}
-small{color:#dbbc83;letter-spacing:.13em;font-weight:700}h1{font:32px Georgia;margin:9px 0}
-p{color:#c0cdcb;margin:10px 0}section{border:1px solid #334744;border-radius:13px;padding:12px;margin:14px 0}
-div{display:flex;justify-content:space-between;gap:4px;padding:4px 0}
-b{color:#a8b2b6;font-size:13px}.ok{color:#83e3bb}
-button,textarea,select{display:block;width:100%;border-radius:9px;font:inherit;padding:10px;margin:8px 0;color:inherit;background:#102b2e;border:1px solid #446460}
-button{cursor:pointer}button:disabled{opacity:.5;cursor:default}
-#send{background:#edcd91;color:#121d20;font-weight:bold}
-#status{color:#edcd91}textarea{resize:vertical}label{font-weight:600}#reset{background:transparent}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:#09171a;color:#f6efdc;font:20px/1.4 system-ui}
+small{color:#e6c88f;letter-spacing:.12em;font-weight:700;font-size:15px}
+h1{font:34px Georgia;margin:6px 0 10px}
+h2{font:700 23px system-ui;margin:24px 0 6px;color:#e6c88f}
+p{margin:8px 0;color:#d5dedc}
+section{border:2px solid #3d5753;border-radius:14px;padding:10px 12px;margin:10px 0}
+section div{display:flex;justify-content:space-between;gap:8px;padding:3px 0}
+section b{color:#aeb9bc}
+section b.ok{color:#7ff0c0}
+button,textarea{display:block;width:100%;border-radius:12px;font:inherit;padding:14px;margin:10px 0;color:inherit;background:#102b2e;border:2px solid #4f736e}
+button{cursor:pointer;font-weight:700}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:4px solid #fff}
+.go{background:#edcd91;color:#101a1c;font-size:24px;padding:20px 12px;border-color:#edcd91}
+.go.next{box-shadow:0 0 0 5px #7ff0c0}
+.go.sent{background:#7ff0c0;border-color:#7ff0c0}
+#no{font-size:22px}
+#status{font-size:22px;font-weight:700;color:#ffe2a6;min-height:2.8em}
+textarea{resize:vertical}
+label{display:block;font-weight:600;margin-top:8px}
+label.check{display:flex;gap:12px;align-items:flex-start;margin:14px 0}
+label.check input{width:28px;height:28px;flex:none;margin-top:2px}
+.quiet{background:transparent;font-weight:500;font-size:18px}
 </style>
-<small>CROWN OF MACHINES</small><h1>Ponte de mensagens</h1>
-<p>Abra cada aba e clique no ícone da Ponte para vinculá-la. Use uma única janela do Chrome.</p>
+<small>CROWN OF MACHINES</small><h1>Ponte 0.2</h1>
 <section id="list"></section>
-<label for="source">De quem é a resposta?</label>
-<select id="source"><option value="guilherme">Guilherme → Ronan</option><option value="ronan">Ronan → Guilherme</option></select>
-<label for="message">Cole apenas a resposta escolhida</label>
-<textarea id="message" rows="6" placeholder="Ctrl + V"></textarea>
+<p id="status" role="status" aria-live="polite"></p>
+<button id="yes" class="go sent" style="display:none">ENVIEI. Registrar</button>
+<button id="no" style="display:none">NÃO ENVIEI. Descartar</button>
+
+<h2>Passar uma resposta</h2>
+<p>Copie a resposta no chat de quem falou. Depois clique no botão com o nome dele.</p>
+<button id="g2r" class="go" disabled>GUILHERME → RONAN</button>
+<button id="r2g" class="go" disabled>RONAN → GUILHERME</button>
+<textarea id="paste" rows="4" style="display:none" placeholder="Cole aqui com Ctrl + V" aria-label="Colar a resposta à mão"></textarea>
+<button id="again" style="display:none"></button>
+<textarea id="manual" style="display:none" readonly rows="4" aria-label="Texto para copiar à mão"></textarea>
+
+<h2>Falar com os dois</h2>
+<label for="mine">O mesmo texto vai para os dois chats</label>
+<textarea id="mine" rows="4"></textarea>
+<button id="both" class="go" disabled>GUSTAVO → OS DOIS</button>
+<button id="other" style="display:none"></button>
+
+<h2>Registro</h2>
 <p id="count"></p>
-<p>O juiz e as duas salas poderão ler. O diário guarda a mensagem. Confira o texto antes de registrar.</p>
-<button id="send" disabled>Registrar e abrir destino</button>
-<p id="status" role="status"></p>
-<button id="retry" style="display:none">Reabrir destino</button>
-<textarea id="manual" style="display:none" readonly rows="4" aria-label="Última mensagem registrada"></textarea>
-<button id="copy" hidden style="display:none">Copiar novamente</button>
-<button id="reset">Desvincular abas e limpar rascunho</button>
-<p>O envio ao outro chat é manual. Confira a conversa, cole e pressione Enter. Nunca cole chaves ou links do painel.</p>
+<button id="save">Baixar a conversa (.txt)</button>
+<label class="check"><input type="checkbox" id="fill" checked><span>Colocar o texto direto na caixa do chat. Desligado, você cola com Ctrl + V.</span></label>
+<button id="reset" class="quiet">Desvincular as abas</button>
+<button id="wipe" class="quiet">Apagar o registro da Ponte</button>
+<p>A Ponte só age quando você clica. Ela não lê as conversas e não envia nada: quem envia é você, no próprio chat. Nada entra no registro nem no diário do painel antes de você clicar em ENVIEI.</p>
 <script src="core.js"></script><script src="ponte.js"></script></html>

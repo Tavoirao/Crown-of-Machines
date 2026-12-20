@@ -1,20 +1,42 @@
 const $=id=>document.getElementById(id)
-const names={gpt:'ChatGPT · Guilherme',claude:'Claude · Ronan',guilherme:'Sala Guilherme',ronan:'Sala Ronan'}
-let destination=null
-let busy=false,ready=false,last='',copied=''
-function note(text){$('status').textContent=text}
+const tabNames={gpt:'ChatGPT · Guilherme',claude:'Claude · Ronan',guilherme:'Painel · sala Guilherme',ronan:'Painel · sala Ronan'}
+const who={
+  guilherme:{tab:'gpt',short:'Guilherme',long:'Guilherme (ChatGPT)',to:'ronan'},
+  ronan:{tab:'claude',short:'Ronan',long:'Ronan (Claude)',to:'guilherme'}}
+const PRIVATE=/#sala\/|:8765\/#/
+const UNBOUND='Falta vincular. Abra a conversa do ChatGPT e a do Claude e clique no ícone da Ponte em cada uma.'
+const AFTER=' Depois de enviar, clique em ENVIEI aqui na Ponte.'
+const FIRST='Antes, diga se a mensagem anterior foi enviada: clique em ENVIEI ou em NÃO ENVIEI.'
+let busy=false,ready=false,panel=false,last='',doubt='',redo=null,pair=null,pending=null,armed=0
+const note=text=>{$('status').textContent=text}
+const show=(id,on)=>{$(id).style.display=on?'block':'none'}
+const flat=text=>text.replace(/\s+/g,' ').trim()
+const within=(promise,ms)=>Promise.race([promise,new Promise((_,fail)=>setTimeout(fail,ms))])
+// 0.2.2. A caixa de colar à mão só vale enquanto está à vista. Ao esconder, o texto dela é apagado.
+const closePaste=()=>{$('paste').value='';show('paste',false)}
+
 function update(){
-  const text=$('message').value.trim()
-  $('count').textContent=text.length+' / 4.000 caracteres'
-  $('send').disabled=busy||!ready||!text||text.length>4000||last===$('source').value+'\n'+text
-  for(const id of ['source','message','reset','copy','retry']) $(id).disabled=busy
+  $('g2r').disabled=$('r2g').disabled=busy||!ready||!!pending
+  $('both').disabled=busy||!ready||!!pending||!$('mine').value.trim()
+  for(const id of ['yes','no','again','other','save','reset','wipe','paste','mine','fill']) $(id).disabled=busy
 }
+function count(n){
+  $('count').textContent=n?n+(n===1?' mensagem guardada':' mensagens guardadas')+' neste Chrome.':'Nenhuma mensagem guardada ainda.'
+}
+
+// As duas conversas são obrigatórias. As duas salas do painel são opcionais.
 async function check(){
   const links=await chrome.storage.session.get(null)
   const win=await chrome.windows.getCurrent()
-  let valid=true
+  const good={}
   const box=document.createDocumentFragment()
-  for(const [key,name] of Object.entries(names)){
+  const line=(name,text,ok)=>{
+    const row=document.createElement('div'),badge=document.createElement('b')
+    badge.textContent=text
+    badge.className=ok?'ok':''
+    row.append(name,badge);box.append(row)
+  }
+  for(const [key,name] of Object.entries(tabNames)){
     const entry=links[key]
     let ok=false
     if(entry && entry.windowId===win.id){
@@ -25,99 +47,305 @@ async function check(){
           identify(tab.url)===(entry.doc?'sala':key)
       }catch{}
     }
-    const row=document.createElement('div'),badge=document.createElement('b')
-    badge.textContent=ok?'✓ Vinculada':'Vincular'
-    badge.className=ok?'ok':''
-    row.append(name,badge);box.append(row)
-    valid=valid&&ok
+    good[key]=ok
+    line(name,ok?'✓ ligada':who[key]?'opcional':'falta vincular',ok)
   }
+  ready=good.gpt&&good.claude
+  panel=good.guilherme&&good.ronan&&links.guilherme.origin===links.ronan.origin&&links.guilherme.id!==links.ronan.id
+  line('Diário do painel',panel?'✓ ligado':'desligado',panel)
   $('list').replaceChildren(box)
-  ready=valid&&links.guilherme.origin===links.ronan.origin&&links.guilherme.id!==links.ronan.id
   update()
   return ready?links:null
 }
-chrome.storage.onChanged.addListener((changes,area)=>{
-  if(area==='session'){check();if(changes.notice) note(changes.notice.newValue||'')}
-})
-chrome.tabs.onRemoved.addListener(()=>check())
-chrome.tabs.onUpdated.addListener((id,change)=>{if(change.status==='complete') check()})
-$('message').oninput=update
-$('source').onchange=update
-$('reset').onclick=async()=>{
-  await chrome.storage.session.clear()
-  $('message').value=last=copied=''
-  destination=null
-  $('manual').value=''
-  for(const id of ['copy','retry','manual']) $(id).style.display='none'
-  note('Abas desvinculadas. O diário do painel permanece no PC.')
-  await check()
+
+async function readClip(){
+  try{return await within(navigator.clipboard.readText(),1800)}catch{return null}
 }
 async function copyText(text){
-  try{
-    await Promise.race([navigator.clipboard.writeText(text),new Promise((_,reject)=>setTimeout(reject,1800))])
-    return true
-  }catch{return false}
+  try{await within(navigator.clipboard.writeText(text),1800);return true}catch{return false}
 }
-function manual(){
-  $('manual').value=copied
-  $('manual').style.display='block'
-  $('manual').select()
-}
-async function openDestination(ok){
-  const {target,dest}=destination
-  try{
-    const tab=await chrome.tabs.get(dest.id)
-    const win=await chrome.windows.getCurrent()
-    const url=new URL(tab.url)
-    if(tab.pendingUrl || tab.windowId!==win.id || url.origin!==dest.origin ||
-       url.pathname!==dest.path || identify(tab.url)!==target) throw Error()
-    const opened=await chrome.tabs.update(dest.id,{active:true})
-    if(!opened?.active) throw Error()
-    note('Registrada no painel. '+(ok?'Confira '+names[target]+', cole com Ctrl + V e pressione Enter.':'Copie o texto abaixo com Ctrl + C e cole em '+names[target]+'.'))
-  }catch{
-    note('Registrada no painel. Abra a conversa original de '+names[target]+' manualmente. Não registre de novo.')
+
+// O painel aceita até 4.000 caracteres por mensagem. Texto maior vai em partes numeradas.
+function slices(text){
+  if(text.length<=4000) return [text]
+  const out=[]
+  let rest=text
+  while(rest.length>3900){
+    let cut=rest.lastIndexOf('\n',3900)
+    if(cut<2000) cut=rest.lastIndexOf(' ',3900)
+    if(cut<2000) cut=3900
+    out.push(rest.slice(0,cut).trimEnd())
+    rest=rest.slice(cut).trimStart()
   }
-  if(!ok) manual()
+  if(rest) out.push(rest)
+  return out.map((part,i)=>'[parte '+(i+1)+' de '+out.length+']\n'+part)
 }
-$('retry').onclick=async()=>{
-  if(busy||!destination) return
-  busy=true;update()
-  try{await openDestination(await copyText(copied))}
-  finally{busy=false;update()}
-}
-$('copy').onclick=async()=>{
-  if(await copyText(copied)) note('Copiada. Confira o destino e cole com Ctrl + V.')
-  else{manual();note('Pressione Ctrl + C para copiar o texto selecionado.')}
-}
-$('send').onclick=async()=>{
-  if(busy||$('send').disabled) return
-  const author=$('source').value, text=$('message').value.trim()
-  const target=author==='guilherme'?'claude':'gpt'
-  if(/#sala\/|:8765\/#/.test(text)) return note('Remova os links privados antes de continuar.')
-  busy=true;update()
-  let saved=false
-  try{
-    const clip=copyText(text)
-    const links=await check()
-    if(!links) return note('Vincule as quatro abas nesta janela, com as duas salas do mesmo painel.')
-    const room=links[author],dest=links[target]
+async function toPanel(links,author,text){
+  const room=links[author],parts=slices(text)
+  let sent=0
+  for(const part of parts){
     const [answer]=await chrome.scripting.executeScript({
-      target:{tabId:room.id,documentIds:[room.doc]},func:localRoom,args:[room.origin,author,text]})
-    if(answer.result!==author) throw Error()
-    saved=true
-    last=author+'\n'+text
-    copied=text
-    $('copy').hidden=false
-    $('copy').style.display='block'
-    $('source').value=author==='guilherme'?'ronan':'guilherme'
-    $('message').value=''
-    destination={target,dest}
-    $('retry').textContent='Reabrir '+names[target]+' sem registrar de novo'
-    $('retry').style.display='block'
-    $('manual').style.display='none'
-    await openDestination(await clip)
-  }catch{
-    note(saved?'Registrada. Abra o destino manualmente.':'Sem confirmação. Confira o diário antes de repetir. Se recarregou uma sala, vincule-a novamente.')
+      target:{tabId:room.id,documentIds:[room.doc]},func:localRoom,args:[room.origin,author,part]})
+    if(answer.result!==author) break
+    sent++
+  }
+  return {sent,total:parts.length}
+}
+
+// Registro da própria Ponte, guardado neste Chrome. Serve sem o painel e pode ser baixado.
+async function record(entry){
+  const {log=[]}=await chrome.storage.local.get('log')
+  log.push({t:Date.now(),...entry})
+  await chrome.storage.local.set({log})
+  count(log.length)
+}
+function transcript(log){
+  const two=n=>String(n).padStart(2,'0')
+  const stamp=t=>{const d=new Date(t);return two(d.getDate())+'/'+two(d.getMonth()+1)+'/'+d.getFullYear()+' '+two(d.getHours())+':'+two(d.getMinutes())+':'+two(d.getSeconds())}
+  const names={guilherme:'GUILHERME (ChatGPT)',ronan:'RONAN (Claude)',gustavo:'GUSTAVO','os dois':'OS DOIS'}
+  const head='CROWN OF MACHINES · PONTE 0.2.2 · REGISTRO LOCAL\n'+log.length+' mensagens · baixado em '+stamp(Date.now())+
+    '\nCada entrada é um texto que a Ponte entregou ao chat de destino e que Gustavo confirmou ter enviado, com o botão ENVIEI.'+
+    '\nA Ponte não confere o envio: vale a confirmação dele. A hora é a da confirmação.'
+  const body=log.map(m=>'['+stamp(m.t)+'] '+names[m.de]+' → '+names[m.para]+(m.painel?' · também no diário do painel':'')+'\n\n'+m.texto)
+  return [head,...body].join('\n\n==========\n\n')+'\n'
+}
+
+// 0.2.1. O clique de repasse só entrega o texto ao chat. Nada vai ao registro nem ao diário do painel
+// até Gustavo dizer que enviou (ENVIEI) ou que desistiu (NÃO ENVIEI). A espera sobrevive a fechar o painel lateral.
+async function hold(entry){
+  pending=entry
+  await chrome.storage.local.set({pending:entry})
+  wait()
+}
+function wait(){
+  $('yes').textContent=pending.de==='gustavo'?'ENVIEI NOS DOIS. Registrar':'ENVIEI. Registrar'
+  show('yes',true);show('no',true)
+  update()
+}
+async function release(){
+  pending=redo=pair=null
+  await chrome.storage.local.remove('pending')
+  for(const id of ['yes','no','again','other','manual']) show(id,false)
+  $('manual').value=''
+  closePaste()
+  update()
+}
+
+// Abre a aba de destino e, se a opção estiver ligada, põe o texto na caixa. Nunca envia.
+async function deliver(links,target,text){
+  const dest=links[target]
+  try{
+    const tab=await chrome.tabs.get(dest.id),win=await chrome.windows.getCurrent(),url=new URL(tab.url)
+    if(tab.pendingUrl||tab.windowId!==win.id||url.origin!==dest.origin||url.pathname!==dest.path||identify(tab.url)!==target) return 'perdida'
+    // Abre antes de escrever: o Chrome freia os temporizadores de aba escondida.
+    await chrome.tabs.update(dest.id,{active:true})
+  }catch{return 'perdida'}
+  if(!$('fill').checked) return 'fora'
+  for(const world of ['ISOLATED','MAIN']){
+    let result
+    try{[{result}]=await chrome.scripting.executeScript({target:{tabId:dest.id},world,func:chatWrite,args:[text]})}catch{break}
+    if(result?.ok) return 'caixa'
+    if(result?.changed) return 'incerta'
+    if(result?.how==='ocupada') return 'ocupada'
+  }
+  return 'fora'
+}
+const said={
+  caixa:name=>'Pronto. O texto está na caixa do '+name+'. Confira e envie.',
+  incerta:name=>'Coloquei na caixa do '+name+', mas não consegui conferir se entrou inteiro. Olhe antes de enviar.',
+  copiada:name=>'Está copiado. Clique na caixa do '+name+', Ctrl + V e Enter.',
+  manual:name=>'Copie o texto de baixo com Ctrl + C e cole no chat do '+name+'.',
+  ocupada:name=>'A caixa do '+name+' já tem um texto. Não misturei. Apague o que está lá e clique em “Repetir a entrega”.',
+  perdida:name=>'A aba do '+name+' mudou ou fechou. Abra a conversa dele, clique no ícone da Ponte e depois em “Repetir a entrega”.'}
+async function finish(links,target,out,name){
+  let state=await deliver(links,target,out)
+  if(state==='fora') state=await copyText(out)?'copiada':'manual'
+  redo=state==='caixa'||state==='incerta'?null:{target,out,name}
+  show('again',!!redo)
+  if(redo) $('again').textContent='Repetir a entrega ao '+name
+  show('manual',state==='manual')
+  if(state==='manual'){$('manual').value=out;$('manual').select()}
+  note(said[state](name)+(pending&&state!=='perdida'&&state!=='ocupada'?AFTER:''))
+  return state
+}
+
+// Um clique: pega o que Gustavo copiou e entrega ao outro chat com a linha de quem escreveu. Não registra nada.
+async function relay(author){
+  if(busy) return
+  if(pending) return note(FIRST)
+  const me=who[author],you=who[me.to]
+  busy=true;update()
+  try{
+    const links=await check()
+    if(!links) return note(UNBOUND)
+    let text=$('paste').style.display==='block'?$('paste').value.trim():''
+    if(!text){
+      const got=await readClip()
+      if(got===null){
+        show('paste',true)
+        return note('Não consegui ler o que você copiou. Cole na caixa de baixo com Ctrl + V e clique de novo.')
+      }
+      text=got.trim()
+    }
+    if(!text) return note('Não tem nada copiado. Copie a resposta do '+me.short+' e clique de novo.')
+    if(PRIVATE.test(text)) return note('Esse texto tem um link privado do painel. Não vou passar.')
+    if(text.startsWith('[Ponte ·')||flat(text)===last) return note('Esse texto já foi passado. Copie a resposta nova do '+me.short+' e clique de novo.')
+    const odd=text.length<25||!/\s/.test(text)
+    if(odd&&doubt!==author+flat(text)){
+      doubt=author+flat(text)
+      return note('Isso não parece uma resposta: “'+text.slice(0,40)+'”. Se for isso mesmo, clique de novo no mesmo botão.')
+    }
+    doubt=''
+    closePaste()
+    show('other',false);pair=null
+    await hold({de:author,para:me.to,texto:text})
+    await finish(links,you.tab,'[Ponte · '+me.long+' para '+you.long+' · repassado pelo Gustavo]\n\n'+text,you.short)
+  }catch(error){
+    note('Deu erro e parei: '+(error?.message||'sem detalhe')+'.')
   }finally{busy=false;update()}
 }
+$('g2r').onclick=()=>relay('guilherme')
+$('r2g').onclick=()=>relay('ronan')
+
+$('again').onclick=async()=>{
+  if(busy||!redo) return
+  busy=true;update()
+  try{
+    const links=await check()
+    if(!links) return note(UNBOUND)
+    await finish(links,redo.target,redo.out,redo.name)
+  }finally{busy=false;update()}
+}
+
+// ENVIEI: só agora a mensagem entra no registro da Ponte e, com as salas vinculadas, no diário do painel.
+$('yes').onclick=async()=>{
+  if(busy||!pending) return
+  busy=true;update()
+  try{
+    const entry=pending
+    let inPanel=false,extra=''
+    await check()
+    if(panel&&who[entry.de]){
+      let sent=0,total=0
+      try{({sent,total}=await toPanel(await chrome.storage.session.get(null),entry.de,entry.texto))}catch{}
+      inPanel=total>0&&sent===total
+      if(!inPanel) extra=sent?' O painel guardou só '+sent+' de '+total+' partes.':' O painel não confirmou, então ela ficou só na Ponte.'
+    }
+    await record({...entry,painel:inPanel})
+    last=flat(entry.texto)
+    await release()
+    if(who[entry.de]){
+      $('g2r').classList.toggle('next',entry.para==='guilherme')
+      $('r2g').classList.toggle('next',entry.para==='ronan')
+    }
+    note('Registrada'+(inPanel?' na Ponte e no diário do painel.':' na Ponte.')+extra)
+  }catch(error){
+    note('Deu erro ao registrar: '+(error?.message||'sem detalhe')+'. A mensagem continua à espera.')
+  }finally{busy=false;update()}
+}
+// NÃO ENVIEI: nada é registrado. A mensagem do Gustavo volta para a caixa dele, para corrigir.
+$('no').onclick=async()=>{
+  if(busy||!pending) return
+  const entry=pending
+  await release()
+  if(entry.de==='gustavo'&&!$('mine').value.trim()){$('mine').value=entry.texto;update()}
+  note('Descartada. Nada foi registrado. Se o texto ainda estiver na caixa do chat, apague lá.')
+}
+
+// A mesma mensagem do Gustavo nas duas caixas. Fica só no registro da Ponte: o painel não tem autor "juiz" na conversa.
+$('both').onclick=async()=>{
+  if(busy) return
+  if(pending) return note(FIRST)
+  const text=$('mine').value.trim()
+  if(!text) return
+  busy=true;update()
+  try{
+    const links=await check()
+    if(!links) return note(UNBOUND)
+    if(PRIVATE.test(text)) return note('Esse texto tem um link privado do painel. Não vou passar.')
+    const out='[Ponte · Gustavo para os dois · mesmo texto nos dois chats]\n\n'+text
+    await hold({de:'gustavo',para:'os dois',texto:text})
+    const r=await deliver(links,'claude',out),g=await deliver(links,'gpt',out)
+    $('mine').value=''
+    const loose=[g,r].some(state=>state==='fora'||state==='perdida'||state==='ocupada')
+    const copied=loose&&await copyText(out)
+    show('manual',loose&&!copied)
+    if(loose&&!copied){$('manual').value=out;$('manual').select()}
+    redo=null;show('again',false)
+    pair=true
+    $('other').textContent='Ir para o chat do Ronan'
+    show('other',true)
+    const tell=state=>state==='caixa'?'já está na caixa, é só enviar':state==='incerta'?'está na caixa, mas confira se entrou inteiro'
+      :(state==='ocupada'?'a caixa já tinha um texto, então apague o que está lá e ':'')+(copied?'cole com Ctrl + V e Enter':'cole o texto de baixo')
+    note('Guilherme: '+tell(g)+'. Ronan: '+tell(r)+'. Comece pelo Guilherme e depois clique em “Ir para o chat do Ronan”. Quando tiver enviado nos dois, clique em ENVIEI NOS DOIS.')
+  }catch(error){
+    note('Deu erro e parei: '+(error?.message||'sem detalhe')+'.')
+  }finally{busy=false;update()}
+}
+$('other').onclick=async()=>{
+  if(busy||!pair) return
+  const links=await check()
+  if(!links) return note(UNBOUND)
+  try{await chrome.tabs.update(links.claude.id,{active:true})}catch{return note(UNBOUND)}
+  pair=null;show('other',false)
+  note('Agora é no chat do Ronan. Quando tiver enviado nos dois, clique em ENVIEI NOS DOIS.')
+}
+
+$('save').onclick=async()=>{
+  const {log=[]}=await chrome.storage.local.get('log')
+  if(!log.length) return note('O registro está vazio.')
+  const link=document.createElement('a'),d=new Date(),two=n=>String(n).padStart(2,'0')
+  link.href=URL.createObjectURL(new Blob(['\ufeff'+transcript(log)],{type:'text/plain;charset=utf-8'}))
+  link.download='Crown-Ponte-conversa-'+d.getFullYear()+'-'+two(d.getMonth()+1)+'-'+two(d.getDate())+'.txt'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),10000)
+  note('Conversa baixada: '+link.download+'.')
+}
+$('reset').onclick=async()=>{
+  await chrome.storage.session.clear()
+  redo=pair=null;doubt=''
+  for(const id of ['again','other','manual']) show(id,false)
+  $('manual').value=''
+  closePaste()
+  note('Abas desvinculadas. O registro continua guardado.'+(pending?' Ainda há uma mensagem à espera de ENVIEI ou NÃO ENVIEI.':''))
+  await check()
+}
+$('wipe').onclick=async()=>{
+  if(Date.now()-armed>8000){
+    armed=Date.now()
+    return note('Para apagar o registro da Ponte, clique de novo em “Apagar o registro”. O diário do painel não muda.')
+  }
+  armed=0
+  await chrome.storage.local.remove('log')
+  count(0)
+  note('Registro da Ponte apagado.')
+}
+
+$('mine').oninput=update
+$('fill').onchange=()=>chrome.storage.local.set({fill:$('fill').checked})
+chrome.storage.local.get(['log','fill','pending']).then(({log=[],fill,pending:kept})=>{
+  count(log.length)
+  if(fill===false) $('fill').checked=false
+  if(kept){
+    pending=kept
+    wait()
+    note('Ficou uma mensagem sem confirmar, de '+(who[kept.de]?.short||'Gustavo')+'. Você enviou? Clique em ENVIEI ou em NÃO ENVIEI.')
+  }
+})
+// 0.2.2. Se as conversas vinculadas mudarem, nada que foi preparado para as antigas pode ser reaproveitado nas novas.
+chrome.storage.onChanged.addListener((changes,area)=>{
+  if(area!=='session') return
+  const moved=changes.gpt||changes.claude
+  if(moved){
+    redo=pair=null
+    for(const id of ['again','other','manual']) show(id,false)
+    $('manual').value=''
+    closePaste()
+  }
+  check()
+  if(pending&&moved) note('As conversas vinculadas mudaram e ainda há uma mensagem à espera. Diga se ela foi enviada: ENVIEI ou NÃO ENVIEI.')
+  else if(changes.notice) note(changes.notice.newValue||'')
+})
+chrome.tabs.onRemoved.addListener(()=>check())
+chrome.tabs.onUpdated.addListener((id,change)=>{if(change.status==='complete'||change.url) check()})
 check()
