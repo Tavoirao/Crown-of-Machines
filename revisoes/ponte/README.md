@@ -18,6 +18,10 @@ Esta é a decisão de uso para a próxima versão. A execução será verificada
 
 Passaram os 13 testes anteriores e os 24 cenários do projeto. Um [teste adicional](testes/0.2.4/teste-cancelamento.cjs) reproduziu o uso de um pedido de clique antigo após descarte, mudança de conversa e renovação do vínculo. O repasse seguinte entrou no campo de notas em três páginas de teste.
 
+### [Conversa recém-criada](0.2.4-conversa-nova.md)
+
+Quatro simulações preservaram a mensagem pendente e mantiveram a nova conversa vazia. Nos quatro casos, um clique nas notas ainda deixou uma marca do pedido anterior até o novo vínculo. [Teste de mudança de endereço](testes/0.2.4/teste-conversa-nova.cjs).
+
 ## Resultado da cópia 0.2.3.1
 
 A [cópia de correção](https://github.com/Tavoirao/Crown-of-Machines/tree/07bbd1b1cac19026bacc74fcbfedf94b17845f39) passou nos **13 de 13 testes de regressão**, nos 22 cenários de interface e no teste de integração com o painel local. As [cinco correções](https://github.com/Tavoirao/Crown-of-Machines/commit/07bbd1b1cac19026bacc74fcbfedf94b17845f39) abrangem os casos I a M. A simulação com um editor de notas identificado e a verificação de espaço entre palavras também passaram. Esta cópia partiu da 0.2.3 e ficou em ramo separado.
