@@ -1,5 +1,9 @@
 # Revisões da Ponte para Chrome
 
+## [Ponte 0.2.6 · Revisão independente](0.2.6.md)
+
+O clique inicial foi confirmado para **os dois chats**. Passaram os 29 cenários do projeto, os 13 [testes de regressão atualizados](testes/0.2.6/revisao-ponte.cjs) e os sete casos de cancelamento e mudança de conversa. O novo [teste de substituição do campo](testes/0.2.6/teste-substituicao.cjs) detectou uma exceção quando a página copia o elemento escolhido com todos os atributos. Quatro das seis verificações desse teste passaram.
+
 ## Comportamento aprovado para a próxima revisão
 
 O primeiro preenchimento em cada conversa exige um clique na caixa correta, mesmo se houver um único editor visível. A Ponte pode reutilizar essa escolha para os próximos repasses no mesmo campo da mesma conversa. O envio continua manual.
@@ -12,7 +16,7 @@ O primeiro preenchimento em cada conversa exige um clique na caixa correta, mesm
 | Cancelamento com pedido de clique pendente ou escolha já existente | Descartar o pedido e a escolha. Um clique posterior nas notas não escolhe o próximo destino. |
 | Campo escolhido com rascunho | Preservar o rascunho e avisar o usuário. |
 
-Esta é a decisão de uso para a próxima versão. A execução será verificada no ramo de desenvolvimento com os [três cenários de cancelamento](testes/0.2.4/teste-cancelamento.cjs) e os fluxos de primeiro uso e reutilização.
+O comportamento foi avaliado na 0.2.6 com os [três cenários de cancelamento](testes/0.2.4/teste-cancelamento.cjs) e os fluxos de primeiro uso e reutilização.
 
 ## [Revisão da 0.2.4](0.2.4.md)
 
