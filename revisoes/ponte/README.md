@@ -1,5 +1,9 @@
 # Revisões da Ponte para Chrome
 
+## [Ponte 0.2.13 · Revisão independente](0.2.13.md)
+
+Descarte e mudança de vínculo passaram nos dois testes anteriores. Com o [painel lateral nativo](testes/0.2.13/teste-painel-nativo.cjs) visível, os avisos chegaram em menos de um segundo após 5 min 20 s com os dois chats simulados em segundo plano. As [três reaberturas](testes/0.2.13/teste-reabrir-nativo.cjs) preservaram o estado esperado.
+
 ## [Ponte 0.2.12 · Revisão independente](0.2.12.md)
 
 Os quatro casos de fim do acompanhamento passaram. O [teste com duas caixas](testes/0.2.12/teste-aba-vinculo.cjs) mostrou que o painel ainda orienta enviar quando o Chrome descarta uma aba. Ao vincular outra conversa em uma nova aba, a Ponte perde os avisos por destino. A revisão inclui uma [medição após cinco minutos em segundo plano](testes/0.2.12/teste-aba-longa.cjs).
